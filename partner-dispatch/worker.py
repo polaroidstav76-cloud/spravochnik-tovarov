@@ -327,7 +327,7 @@ class Worker:
                 self.log('Сохранён: '+r['name'])
                 try:
                     prefix='dtf_' if r['direction']=='dtf' else ''
-                    schedule='Отправка в выбранные дни в '+self.q.setting(prefix+'dispatch_time','12:00' if prefix else '18:00')+' МСК.' if self.q.setting(prefix+'automatic','0')=='1' else 'Расписание пока выключено.'
+                    schedule='Отправка в выбранные дни в '+', '.join(__import__('schedule_slots').times(self.q,r['direction']))+' МСК.' if self.q.setting(prefix+'automatic','0')=='1' else 'Расписание пока выключено.'
                     if r['direction']=='masterphoto':schedule='После проверки всех сторон выберите тираж в боте.'
                     if r['direction']=='workshop':schedule='Отправка в мастерскую начнётся автоматически, без ожидания расписания.'
                     elif r['direction']=='photo30':schedule='Передаю на компьютер 30×40. О сохранении на нём сообщу отдельно.'
