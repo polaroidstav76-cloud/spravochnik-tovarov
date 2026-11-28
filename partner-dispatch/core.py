@@ -229,11 +229,12 @@ class Queue:
                 return None
             dt=datetime.fromtimestamp(now,MOSCOW)
             prefix='dtf_' if direction=='dtf' else ''
-            dispatch_time=self.setting(prefix+'dispatch_time','12:00' if direction=='dtf' else '18:00')
-            hour,minute=map(int,dispatch_time.split(':'))
+            from schedule_slots import times
             days={int(x) for x in self.setting(prefix+'dispatch_days','0,3' if direction=='dtf' else '0,1,2,3,4,5,6').split(',') if x}
-            cutoff=dt.replace(hour=hour,minute=minute,second=0,microsecond=0)
-            if not manual and (dt.weekday() not in days or dt<cutoff):return None
+            cutoffs=[dt.replace(hour=int(v[:2]),minute=int(v[3:]),second=0,microsecond=0) for v in times(self,direction)]
+            elapsed=[slot for slot in cutoffs if slot<=dt]
+            if not manual and (dt.weekday() not in days or not elapsed):return None
+            cutoff=max(elapsed) if elapsed else cutoffs[0]
             query="select id from files where state!='cancelled' and batch is null and direction=?"
             args=[direction]
             if not manual:

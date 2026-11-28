@@ -24,7 +24,9 @@ class Monitoring:
         with self.q.lock,self.q.db:
             self.q.db.execute('insert or ignore into operator_alerts values(?,?,?)',(key,body,batch))
     def failure(self,bid,reason):
-        self.add('failure:'+bid,'Не удалось отправить заказ '+bid[:8]+'.\n'+reason+'\nФайлы сохранены. Повтор каждые 10 минут, пока программа работает. При полном отсутствии интернета уведомление придёт после восстановления связи.',bid)
+        if int(self.q.setting('send_attempts:'+bid,'0'))<10:return
+        suggestion='Проверьте интернет, VPN и доступ к Яндекс Диску. Если ошибка почты — адрес отправителя и пароль приложения. После исправления нажмите «Повторить отправку».'
+        self.add('retry-limit:'+bid+':'+self.q.setting('send_cycle:'+bid,'0'),'⛔ Заказ '+bid[:8]+': 10 попыток отправки не удались. Автоматические повторы остановлены.\nПричина: '+reason+'\n'+suggestion+'\nФайлы сохранены.',bid)
     async def check_delays(self):
         now=time.time()
         download_minutes=float(self.q.setting('download_delay_minutes','15'))
@@ -64,13 +66,16 @@ class Monitoring:
                 row=self.q.file(int(a['id'].split(':')[1]))
                 if not row or row['state'] in ('ready','cancelled'):continue
             elif not self.q.setting('low_space_episode') or a['id']!='space:'+self.q.setting('low_space_episode'):continue
-            for chat in self.targets():
+            if a['id'].startswith('retry-limit:') and (self.q.setting('send_paused:'+a['batch'],'0')!='1' or a['id']!='retry-limit:'+a['batch']+':'+self.q.setting('send_cycle:'+a['batch'],'0')):continue
+            targets={int(self.q.setting('owner'))} if a['id'].startswith('retry-limit:') and self.q.setting('owner') else self.targets()
+            if a['id'].startswith('failure:'):continue
+            for chat in targets:
                 with self.q.lock:
                     if self.q.db.execute('select 1 from operator_alert_delivery where alert=? and chat=?',(a['id'],chat)).fetchone():continue
                 buttons=None
-                if a['batch'] and batch['state']=='collecting' and batch['direction']!='photo30':
-                    from handoff import Handoff
-                    buttons=[[Handoff.button('Взять отправку вручную','take',batch)]]
+                if a['batch'] and batch['state']=='collecting' and self.q.setting('send_paused:'+batch['id'],'0')=='1':
+                    from telethon import Button
+                    buttons=[[Button.inline('Повторить отправку',('retry:'+batch['id']).encode())]]
                 try:await client.send_message(chat,a['body'],parse_mode=None,buttons=buttons)
                 except Exception:continue
                 with self.q.lock,self.q.db:

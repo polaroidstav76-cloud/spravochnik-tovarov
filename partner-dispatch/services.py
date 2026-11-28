@@ -175,12 +175,9 @@ def email_for(config,batch,files):
     title='Мастерская' if workshop else 'ДТФ-печать' if dtf else 'Широкоформатная печать'
     artifact=files[0]['name'] if workshop else 'Полароид-ДТФ.png' if dtf else 'Полароид.zip'
     msg['Subject']=f'Полароид · {title} · {len(files)} файлов · заказ {batch["id"][:8]}'
-    body=['Здравствуйте!']
-    body+=['Отправляем файлы на печать. Скачать можно по ссылке:','',batch['link']]
-    if not dtf and not workshop:
-        body+=['','Состав заказа:']+[f'• {r["name"]} — {r.get("copies",1)} шт.' for r in files]
-    body+=['','Это сообщение отправлено автоматически. Если есть проблемы с файлом, пожалуйста, напишите нам.']
-    msg.set_content('\n'.join(body))
+    from mail_templates import body
+    composition='Состав заказа:\n'+'\n'.join(f'• {r["name"]} — {r.get("copies",1)} шт.' for r in files) if not dtf and not workshop else ''
+    msg.set_content(body(config,batch.get('direction','wideformat'),{'link':batch['link'],'composition':composition,'quantity':'','sides':''}))
     return msg
 
 

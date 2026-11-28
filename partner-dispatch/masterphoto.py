@@ -1,5 +1,7 @@
 """Durable per-employee business-card orders, one/two originals sent as attachments."""
 import asyncio,hashlib,math,smtplib,time,uuid
+from types import SimpleNamespace
+from pathlib import Path
 from email.message import EmailMessage
 from email.utils import formatdate
 from PIL import Image
@@ -38,7 +40,7 @@ def validate_card(path):
 
 class Masterphoto:
  def __init__(self,w):
-  self.w=w;self.q=w.q
+  self.w=w;self.q=w.q;self.upload_locks={}
   with self.q.lock,self.q.db:
    self.q.db.execute('create table if not exists business_orders(id text primary key,uid integer,sides integer,quantity integer,batch text unique,created real)')
    self.q.db.execute('create table if not exists business_files(file integer primary key,order_id text references business_orders(id))')
@@ -65,21 +67,35 @@ class Masterphoto:
     oid=uuid.uuid4().hex;self.q.db.execute('insert into business_orders(id,uid,sides,created) values(?,?,?,?)',(oid,uid,SIDES[text],time.time()))
    await self.w.reply(event,f'{text}: отправьте {SIDES[text]} файл(а) JPG документом. Первый файл — лицо, второй — оборот. Затем выберите тираж.');return True
   if event.document:
-   order=self.current(uid)
-   if not order:await self.prompt(event);return True
-   if len(self.files(order['id']))>=order['sides']:raise UserError('Все стороны уже добавлены. Дождитесь проверки и выберите тираж; следующий заказ начните кнопкой вида визиток.')
-   if (event.file.size or 0)>10*1024*1024:raise UserError('Один JPG визитки должен быть не больше 10 МБ для отправки вложением.')
-   with self.q.lock:
-    r=self.q.add(event.chat_id,event.id,uid,event.file.name or '',event.file.size or 0,event.date.timestamp(),direction='masterphoto')
-    with self.q.db:self.q.db.execute('insert or ignore into business_files values(?,?)',(r['id'],order['id']))
-   self.w.cached[(r['chat'],r['message'])]=event.message
-   await self.w.reply(event,'Получаю сторону визитки. После проверки всех сторон предложу тираж.');return True
+   await self.accept_documents(event,[event]);return True
   if text in ('Загрузить файл','/cards'):
    order=self.current(uid)
    if order and len(self.files(order['id']))==order['sides']:await self.quantities(order,event.chat_id)
    else:await self.prompt(event)
    return True
   return False
+ async def accept_documents(self,event,documents):
+  uid=event.sender_id
+  async with self.upload_locks.setdefault(uid,asyncio.Lock()):
+   order=self.current(uid)
+   if not order:await self.prompt(event);return
+   with self.q.lock:
+    current=self.files(order['id']);remaining=order['sides']-len(current)
+    if len(documents)>remaining:
+     raise UserError(f'Для этого заказа нужно ровно {order["sides"]} файл(а). Уже принято: {len(current)}. В присланном наборе: {len(documents)}. Весь лишний набор отклонён, ни один файл из него не выбран. Отправьте только недостающие стороны отдельным набором.')
+    for doc in documents:
+     if not doc.document or Path(doc.file.name or '').suffix.lower() not in ('.jpg','.jpeg'):raise UserError('Весь набор отклонён: каждая сторона должна быть JPG/JPEG, отправленным документом.')
+     if not 0<(doc.file.size or 0)<=10*1024*1024:raise UserError('Весь набор отклонён: каждый JPG должен быть не больше 10 МБ.')
+    accepted=[]
+    for doc in documents:
+     r=self.q.add(event.chat_id,doc.id,uid,doc.file.name or '',doc.file.size or 0,doc.date.timestamp(),direction='masterphoto')
+     with self.q.db:self.q.db.execute('insert or ignore into business_files values(?,?)',(r['id'],order['id']))
+     self.w.cached[(r['chat'],r['message'])]=doc.message;accepted.append(r)
+   names='\n'.join(r['name'] for r in accepted)
+   await self.w.reply(event,f'Принято сторон: {len(current)+len(accepted)} из {order["sides"]}. После проверки всех сторон предложу тираж.\n'+names)
+ async def album(self,event):
+  documents=[SimpleNamespace(document=m.document,file=m.file,id=m.id,date=m.date,message=m) for m in sorted(event.messages,key=lambda m:m.id)]
+  await self.accept_documents(event,documents)
  async def downloaded(self,r):
   with self.q.lock:o=self.q.db.execute('select o.* from business_orders o join business_files f on f.order_id=o.id where f.file=?',(r['id'],)).fetchone()
   if o:await self.quantities(dict(o),r['chat'])
@@ -102,7 +118,9 @@ class Masterphoto:
   if not o or len(rows)!=o['sides']:raise UserError('Состав заказа визиток изменён. Отправка остановлена: загрузите заказ заново.')
   msg=EmailMessage();msg['From']=self.w.c['sender'];msg['To']=b['recipient'];msg['Date']=formatdate(localtime=False);msg['Message-ID']=f'<cloudshop-print-{b["id"]}@{self.w.c["sender"].split("@")[-1]}>';msg['Subject']=f'Полароид · Визитки · {o["quantity"]} шт. · {b["id"][:8]}'
   side='односторонние' if o['sides']==1 else 'двусторонние'
-  msg.set_content(f'Здравствуйте! Распечатайте, пожалуйста, визитки ({side}), количество {o["quantity"]} шт. Счёт на оплату отправьте на эту же почту. Спасибо. Это письмо отправлено автоматически. Если есть проблемы с файлом, пожалуйста, напишите нам.')
+  from mail_templates import body,template
+  config={**self.w.c,'email_template:masterphoto':template(self.q,'masterphoto')}
+  msg.set_content(body(config,'masterphoto',{'sides':side,'quantity':o['quantity'],'link':'','composition':''}))
   for i,r in enumerate(rows):
    path=self.q.path(r);data=path.read_bytes()
    if len(data)!=r['size'] or hashlib.sha256(data).hexdigest()!=r['sha256']:raise UserError('Исходник визитки изменён на компьютере.')
@@ -112,9 +130,10 @@ class Masterphoto:
   bid=b['id'];chat=int(self.q.setting('batch_progress:'+bid,self.q.setting('owner','0')) or 0);key='batch:'+bid
   if b['state']=='invalidated':
    self.q.transition(bid,'invalidated','cancelled',error='Сторона удалена: создайте заказ визиток заново.');return
-  if float(self.q.setting('retry_at:'+bid,'0'))>time.time():return
+  if not self.w.retries.allowed(bid):return
   if b['recipient']!=self.w.c.get('masterphoto_recipient',''):return
   if not self.q.transition(bid,'collecting','packing'):return
+  self.w.retries.started(bid)
   try:
    await self.w.cards.update(key,chat,'Мастерфото · визитки','Проверяю стороны и готовлю письмо с вложениями…',force=True)
    msg=await asyncio.to_thread(self.email,b,self.q.batch_files(bid));smtp=await asyncio.to_thread(smtp_connect,self.w.c)
@@ -122,13 +141,14 @@ class Masterphoto:
     if not self.q.transition(bid,'packing','ready'):return
     if not self.q.accept_smtp(bid):return
     try:await asyncio.to_thread(smtp.send_message,msg)
-    except (smtplib.SMTPRecipientsRefused,smtplib.SMTPSenderRefused,smtplib.SMTPDataError):self.q.transition(bid,'submitting','collecting',error='Почта отказала в отправке.');self.q.set_setting('retry_at:'+bid,time.time()+600)
+    except (smtplib.SMTPRecipientsRefused,smtplib.SMTPSenderRefused,smtplib.SMTPDataError):self.q.transition(bid,'submitting','collecting',error='Почта отказала в отправке.');self.q.set_setting('retry_at:'+bid,time.time()+60)
     except Exception:self.q.transition(bid,'submitting','uncertain',error='Проверьте почту перед повтором: сервер не подтвердил отправку.')
     else:self.q.transition(bid,'submitting','sent',error=None)
    finally:smtp.close()
   except Exception as e:
    state=self.q.batch(bid)['state']
    if state in ('packing','ready'):self.q.transition(bid,state,'collecting',error=str(e) if isinstance(e,UserError) else 'Не удалось подготовить письмо.')
-   self.q.set_setting('retry_at:'+bid,time.time()+600)
+   self.q.set_setting('retry_at:'+bid,time.time()+60)
   state=self.q.batch(bid)['state']
-  await self.w.cards.update(key,chat,'Мастерфото · визитки','✅ Письмо отправлено с оригиналами JPG.' if state=='sent' else '⚠️ Результат не подтверждён. Проверьте почту.' if state=='uncertain' else '⏳ Не отправлено. Файлы сохранены; повтор через 10 минут.',force=True)
+  if state=='collecting':self.w.retries.failed(bid,self.q.batch(bid).get('error') or 'Почта отказала в отправке.')
+  await self.w.cards.update(key,chat,'Мастерфото · визитки','✅ Письмо отправлено с оригиналами JPG.' if state=='sent' else '⚠️ Результат не подтверждён. Проверьте почту.' if state=='uncertain' else '⏳ Не отправлено. Файлы сохранены; повтор через минуту, максимум 10 попыток.',force=True)

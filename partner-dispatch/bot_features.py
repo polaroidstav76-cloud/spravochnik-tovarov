@@ -86,11 +86,12 @@ class BotFeatures:
         prefix='dtf_' if direction=='dtf' else ''
         if self.q.setting(prefix+'automatic','0')!='1':return None
         now=now or datetime.now(MOSCOW)
-        hour,minute=map(int,self.q.setting(prefix+'dispatch_time','12:00' if prefix else '18:00').split(':'))
+        from schedule_slots import times
         days={int(v) for v in self.q.setting(prefix+'dispatch_days','0,3' if prefix else '0,1,2,3,4,5,6').split(',') if v}
         for offset in range(8):
-            slot=(now+timedelta(days=offset)).replace(hour=hour,minute=minute,second=0,microsecond=0)
-            if slot>now and slot.weekday() in days:return slot
+            for value in times(self.q,direction):
+                slot=(now+timedelta(days=offset)).replace(hour=int(value[:2]),minute=int(value[3:]),second=0,microsecond=0)
+                if slot>now and slot.weekday() in days:return slot
     async def broadcast_loop(self,worker):
         # No queue broadcasts on upload/delete/send. Only due schedule reminders.
         while worker.running:

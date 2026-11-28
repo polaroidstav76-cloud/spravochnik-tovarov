@@ -19,6 +19,8 @@ from progress_cards import ProgressCards
 from vpn_reminder import VpnReminder
 from dtf_review import DtfReview
 from masterphoto import Masterphoto,INSTRUCTIONS
+from retry_policy import RetryPolicy
+import mail_templates
 from services import Disk, email_for, smtp_connect, check_dedicated_bot
 
 
@@ -26,7 +28,7 @@ class Worker:
     def __init__(self,queue,config,log):
         self.q=queue;self.c=config;self.log=log
         self.client=None;self.running=True;self.loop=None
-        self.cached={};self.retry_at={};self.tasks=[];self.monitor=Monitoring(queue);self.handoff=Handoff(queue);self.features=BotFeatures(queue);self.local_delivery=LocalDelivery(self);self.cards=ProgressCards(self);self.vpn=VpnReminder(self);self.dtf_review=DtfReview(self);self.masterphoto=Masterphoto(self);self.q.set_setting('runtime_version','0.14')
+        self.cached={};self.retry_at={};self.tasks=[];self.monitor=Monitoring(queue);self.handoff=Handoff(queue);self.features=BotFeatures(queue);self.local_delivery=LocalDelivery(self);self.cards=ProgressCards(self);self.vpn=VpnReminder(self);self.dtf_review=DtfReview(self);self.masterphoto=Masterphoto(self);self.retries=RetryPolicy(self);self.q.set_setting('runtime_version','0.15')
         with self.q.lock:
             rejected=[r[0] for r in self.q.db.execute("select id from files where state='cancelled' and error is not null")]
         for file_id in rejected:self.q.discard_rejected(file_id)
@@ -53,7 +55,7 @@ class Worker:
             if not direction:
                 rows=[['🖨 '+DIRECTIONS['wideformat']['label'],'👕 '+DIRECTIONS['dtf']['label']],['🛠 '+DIRECTIONS['workshop']['label'],'Мастерфото']]
 
-                rows.append(['Инструкция по отправке файлов'])
+                rows.append(['Инструкция по отправке файлов']+(['Тексты писем'] if self.q.setting('owner')==str(event.sender_id) else []))
                 buttons=keys(rows)
             else:
                 rows=[['📥 '+UPLOAD,'📋 '+BUTTONS[0]],['🚀 '+BUTTONS[1],'🗑 '+BUTTONS[2]],['↩️ '+UNDO,'📊 '+STATUS]]
@@ -67,9 +69,16 @@ class Worker:
 
     async def on_message(self,event):
         if not event.is_private:return
+        if self.direction(getattr(event,'sender_id',None))=='masterphoto' and getattr(getattr(event,'message',None),'grouped_id',None):return
         message_id=getattr(event,'id',None)
         if message_id is not None and not self.q.accept_event('message',str(event.chat_id)+':'+str(message_id)):return
         await self._on_message(event)
+
+    async def on_album(self,event):
+        if not event.is_private or not self.q.user(event.sender_id) or self.direction(event.sender_id)!='masterphoto':return
+        if not self.q.accept_event('album',str(event.chat_id)+':'+str(event.grouped_id)):return
+        try:await self.masterphoto.album(event)
+        except UserError as e:await self.reply(event,str(e))
 
     async def _on_message(self,event):
         if not event.is_private:return
@@ -110,6 +119,7 @@ class Worker:
         if not self.q.user(uid):
             await event.respond('Этот бот принимает файлы только от подключённых сотрудников. Получите код подключения у руководителя.',parse_mode=None);return
         try:
+            if await mail_templates.handle(self,event,(event.raw_text or '').strip()):return
             if text in ('Инструкция по отправке файлов','/help'):
                 await self.reply(event,INSTRUCTIONS);return
             if event.document and self.direction(uid)=='dtf' and await self.dtf_review.handle_document(event):return
@@ -117,7 +127,7 @@ class Worker:
                 await self.reply(event,'Ручная отправка отключена. Используйте «Отправить сейчас».');return
             if text in ('/start','/menu',BACK,'Главное меню'):
                 self.choose(uid,None)
-                await self.reply(event,'Выберите направление печати. Программа 0.14.');return
+                await self.reply(event,'Выберите направление печати. Программа 0.15.');return
             chosen=next((key for key,value in DIRECTIONS.items() if text==value['label']),None)
             if chosen:
                 if chosen=='masterphoto':
@@ -217,6 +227,12 @@ class Worker:
             await event.answer('Нет доступа.',alert=True);return
         try:
             data=event.data.decode()
+            if data.startswith('letter:'):
+                await mail_templates.callback(self,event);return
+            if data.startswith('retry:'):
+                bid=data.split(':')[1];batch=self.q.batch(bid)
+                if self.q.setting('owner')!=str(event.sender_id) or not batch or batch['state']!='collecting' or self.q.setting('send_paused:'+bid,'0')!='1':raise UserError('Повтор недоступен. Неопределённую отправку сначала проверьте в почте.')
+                self.retries.resume(bid);await event.answer('Счётчик сброшен. Повторяю отправку.');return
             if data.startswith('card:'):
                 await self.masterphoto.callback(event);return
             if data.startswith('dtf:'):
@@ -350,9 +366,9 @@ class Worker:
         if b['direction']=='photo30':
             await self.local_delivery.process(b);return
         bid=b['id'];disk=Disk(self.c['disk_token'])
-        if float(self.q.setting('retry_at:'+bid,'0'))>time.time():return
+        if not self.retries.allowed(bid):return
         if b['recipient']!=self.recipient(b['direction']):
-            self.q.set_setting('retry_at:'+bid,time.time()+600)
+            self.q.set_setting('retry_at:'+bid,time.time()+60)
             self.log('У незавершённой отправки другой получатель. Отправка остановлена; удалите её файлы из очереди и загрузите заново для нового адреса.')
             return
         if b['state']=='invalidated':
@@ -363,6 +379,7 @@ class Worker:
             self.q.transition(bid,b['state'],'cancelled');return
         if any(r['state']!='ready' for r in rows):return
         if not self.q.transition(bid,'collecting','packing'):return
+        self.retries.started(bid)
         chat=int(self.q.setting('batch_progress:'+bid,self.q.setting('owner','0')) or 0)
         title='📦 '+DIRECTIONS[b['direction']]['label']+' · '+str(len(rows))+' файлов'
         await self.cards.update('batch:'+bid,chat,title,'1/4 · Собираем заказ…',force=True)
@@ -381,6 +398,7 @@ class Worker:
                     archive=await asyncio.to_thread(self.dtf_review.artifact,bid)
                 else:
                     archive=await asyncio.to_thread(build_sheet,self.q,bid,self.cards.thread_callback('batch:'+bid,chat,title,'2/4 · Формирование холста…'))
+                    self.retries.proof_only(bid)
                     if self.dtf_review.prepare(bid,archive,chat):
                         await self.dtf_review.show(bid)
                         await self.cards.update('batch:'+bid,chat,title,'👀 Предпросмотр готов. Автоотправка через 5 минут. «Исправить макет» остановит таймер.',force=True)
@@ -398,15 +416,15 @@ class Worker:
             smtp=await asyncio.to_thread(smtp_connect,self.c)
             try:
                 if b['direction']=='dtf':b['layout_description']=self.q.setting('dtf_layout:'+bid)
-                msg=email_for(self.c,b,rows)
+                msg=email_for({**self.c,'email_template:'+b['direction']:mail_templates.template(self.q,b['direction'])},b,rows)
                 if not self.q.accept_smtp(bid):return
                 try:
                     await asyncio.to_thread(smtp.send_message,msg)
                 except (smtplib.SMTPRecipientsRefused,smtplib.SMTPSenderRefused,smtplib.SMTPDataError):
                     self.q.transition(bid,'submitting','collecting',error='Почтовый сервер отказал в отправке. Заказ сохранён.')
-                    self.q.set_setting('retry_at:'+bid,time.time()+600)
-                    self.log('Почтовый сервер отказал в отправке. Будет повтор через 10 минут.')
-                    self.monitor.failure(bid,'Почтовый сервер отказал в отправке.')
+                    self.q.set_setting('retry_at:'+bid,time.time()+60)
+                    self.log('Почтовый сервер отказал в отправке. Будет повтор через минуту.')
+                    self.retries.failed(bid,'Почтовый сервер отказал в отправке.')
                 except Exception:
                     self.q.transition(bid,'submitting','uncertain',error='Почтовый сервер не подтвердил результат. Проверьте тестовый ящик перед повтором.')
                     self.log('Результат письма не определён. Автоповтор остановлен, чтобы не создать дубль.')
@@ -422,12 +440,14 @@ class Worker:
             current=self.q.batch(bid)['state']
             if current in ('packing','uploading','ready'):
                 self.q.transition(bid,current,'collecting',error=reason)
-            self.q.set_setting('retry_at:'+bid,time.time()+600)
-            self.log(reason+' Повтор через 10 минут; файлы сохранены.')
-            self.monitor.failure(bid,reason)
+            self.q.set_setting('retry_at:'+bid,time.time()+60)
+            self.log(reason+' Повтор через минуту; файлы сохранены.')
+            self.retries.failed(bid,reason)
 
         current=self.q.batch(bid)
-        stage={'sent':f'✅ Заказ отправлен. Файлов: {len(rows)}.','uncertain':'⚠️ Результат письма не подтверждён. Проверьте почту перед повтором.','collecting':'⏳ Не удалось завершить. Файлы сохранены, повтор через 10 минут.','invalidated':'Состав изменился. Заказ будет пересобран.'}.get(current['state'],'Обработка: '+current['state'])
+        if self.q.setting('send_paused:'+bid,'0')=='1':
+            await self.cards.update('batch:'+bid,chat,title,'⛔ 10 попыток не удались. Повторы остановлены; владелец получит инструкцию.',force=True);return
+        stage={'sent':f'✅ Заказ отправлен. Файлов: {len(rows)}.','uncertain':'⚠️ Результат письма не подтверждён. Проверьте почту перед повтором.','collecting':'⏳ Не удалось завершить. Файлы сохранены, повтор через минуту.','invalidated':'Состав изменился. Заказ будет пересобран.'}.get(current['state'],'Обработка: '+current['state'])
         buttons=None
         if current.get('link') and current['state']=='sent':
             from telethon import Button
@@ -512,6 +532,7 @@ class Worker:
         # Only a bot token is used. No personal Telegram session or phone login.
         self.client=TelegramClient(str(self.q.root/'telegram-bot'),int(self.c['api_id']),self.c['api_hash'],catch_up=True)
         self.client.add_event_handler(self.on_message,events.NewMessage(incoming=True))
+        self.client.add_event_handler(self.on_album,events.Album())
         self.client.add_event_handler(self.on_callback,events.CallbackQuery())
         try:
             await self.client.connect()

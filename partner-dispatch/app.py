@@ -27,7 +27,7 @@ from worker import Worker
 from wizard import Wizard
 
 BASE=Path(__file__).resolve().parent
-VERSION='0.14'
+VERSION='0.15'
 FIELDS=[('api_id','Telegram API ID',False),('api_hash','Telegram API hash',True),('bot_token','Токен отдельного бота',True),
         ('disk_client_id','ClientID приложения Яндекс Диска (для получения токена)',False),('disk_token','OAuth-токен Яндекс Диска',True),('sender','Яндекс Почта — отправитель',False),('smtp_password','Пароль приложения Яндекс Почты',True),
         ('recipient','Получатель (сначала тестовый)',False)]
@@ -96,9 +96,9 @@ class App:
         self.auto=tk.BooleanVar(value=self.q.setting('automatic','0')=='1')
         ttk.Checkbutton(main,text='Автоматическая отправка по расписанию включена',variable=self.auto,command=self.set_auto).pack(anchor='w',pady=4)
         schedule=ttk.Frame(main);schedule.pack(fill='x',pady=4)
-        ttk.Label(schedule,text='Время МСК (ЧЧ:ММ):').pack(side='left')
-        self.dispatch_time=tk.StringVar(value=self.q.setting('dispatch_time','18:00'))
-        ttk.Entry(schedule,textvariable=self.dispatch_time,width=6).pack(side='left',padx=4)
+        ttk.Label(schedule,text='Время МСК (через запятую):').pack(side='left')
+        self.dispatch_time=tk.StringVar(value=self.q.setting('dispatch_times',self.q.setting('dispatch_time','18:00')))
+        ttk.Entry(schedule,textvariable=self.dispatch_time,width=24).pack(side='left',padx=4)
         selected=self.q.setting('dispatch_days','0,1,2,3,4,5,6').split(',')
         self.dispatch_days=[]
         for index,label in enumerate(('Пн','Вт','Ср','Чт','Пт','Сб','Вс')):
@@ -288,13 +288,14 @@ class App:
 
     def save_schedule(self):
         value=self.dispatch_time.get().strip()
-        if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',value):
-            messagebox.showerror('Расписание','Введите время от 00:00 до 23:59, например 18:00.');return False
+        from schedule_slots import parse_times
+        try:values=parse_times(value)
+        except ValueError as e:messagebox.showerror('Расписание',str(e));return False
         days=[str(i) for i,var in enumerate(self.dispatch_days) if var.get()]
         if not days:
             messagebox.showerror('Расписание','Выберите хотя бы один день недели.');return False
         with self.q.lock,self.q.db:
-            self.q.set_setting('dispatch_time',value)
+            self.q.set_setting('dispatch_time',values[0]);self.q.set_setting('dispatch_times',','.join(values))
             self.q.set_setting('dispatch_days',','.join(days))
         self.log('Расписание сохранено: '+value+' МСК, '+', '.join(('Пн','Вт','Ср','Чт','Пт','Сб','Вс')[int(i)] for i in days)+'.')
         return True
@@ -488,7 +489,7 @@ class App:
         report={'version':VERSION,'windows':platform.release(),'python':platform.python_version(),
                 'settings_present':{k:bool(e.get().strip()) for k,e in self.entries.items()},
                 'checks':{k:self.q.setting(k,'0')=='1' for k in ('bot_checked','disk_checked','mail_checked','first_test_confirmed','automatic')},
-                'schedule':{'time_moscow':self.q.setting('dispatch_time','18:00'),'weekdays':self.q.setting('dispatch_days','0,1,2,3,4,5,6'),'retry_minutes':10},
+                'schedule':{'time_moscow':self.q.setting('dispatch_time','18:00'),'weekdays':self.q.setting('dispatch_days','0,1,2,3,4,5,6'),'retry_minutes':1,'max_attempts':10},
                 'owner_connected':bool(self.q.setting('owner')),
                 'owner_last_result':self.q.setting('owner_last_result','not_recorded'),
                 'files_by_state':files,'batches_by_state':batches}

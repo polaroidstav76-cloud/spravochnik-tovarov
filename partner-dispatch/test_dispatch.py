@@ -221,13 +221,14 @@ class TestDispatch(unittest.TestCase):
         self.q.set_setting('alert_role:22','Ответственный')
         self.assertEqual(monitor.targets(),{11,22})
         self.file();bid=self.q.claim(CONFIG['recipient'],self.now)
+        self.q.set_setting('send_attempts:'+bid,10);self.q.set_setting('send_paused:'+bid,'1')
         monitor.failure(bid,'Ошибка соединения')
         client=type('Client',(),{'send_message':AsyncMock(side_effect=ConnectionError())})()
         asyncio.run(monitor.notify(client))
         self.q.db.close();self.q=Queue(self.tmp.name);monitor=Monitoring(self.q)
         client.send_message=AsyncMock()
         asyncio.run(monitor.notify(client));asyncio.run(monitor.notify(client))
-        self.assertEqual(client.send_message.await_count,2)
+        self.assertEqual(client.send_message.await_count,1)
         self.q.set_setting('alert_branch','Другая точка')
         self.assertEqual(monitor.targets(),{11})
 
@@ -279,16 +280,16 @@ class TestDispatch(unittest.TestCase):
         mon=datetime(2026,11,16,16,30,tzinfo=MOSCOW).timestamp()
         self.assertIsNotNone(self.q.claim(CONFIG['recipient'],mon))
 
-    def test_retry_is_ten_minutes_and_persists_restart(self):
+    def test_retry_is_one_minute_and_persists_restart(self):
         self.file();bid=self.q.claim(CONFIG['recipient'],self.now)
         worker=Worker(self.q,CONFIG,self.logs.append)
         with patch('worker.time.time',return_value=self.now),patch('worker.Disk') as disk:
             disk.return_value.upload.side_effect=UserError('Нет соединения')
             asyncio.run(worker.process_batch(self.q.batch(bid)))
-        self.assertEqual(float(self.q.setting('retry_at:'+bid)),self.now+600)
+        self.assertEqual(float(self.q.setting('retry_at:'+bid)),self.now+60)
         self.q.db.close();self.q=Queue(self.tmp.name)
         worker=Worker(self.q,CONFIG,self.logs.append)
-        with patch('worker.time.time',return_value=self.now+599),patch('worker.Disk') as disk:
+        with patch('worker.time.time',return_value=self.now+59),patch('worker.Disk') as disk:
             asyncio.run(worker.process_batch(self.q.batch(bid)))
             disk.return_value.upload.assert_not_called()
         self.assertEqual(self.q.batch(bid)['state'],'collecting')
@@ -365,7 +366,7 @@ class TestDispatch(unittest.TestCase):
         worker=Worker(self.q,{**CONFIG,'owner_code':'owner','join_code':'staff'},self.logs.append)
         async def check():
             event=Event('/start');await worker.on_message(event)
-            self.assertEqual([b.button.text for row in event.messages[0][1]['buttons'] for b in row],['🖨 Широкоформатная печать','👕 ДТФ-печать','🛠 Мастерская','Мастерфото','Инструкция по отправке файлов'])
+            self.assertEqual([b.button.text for row in event.messages[0][1]['buttons'] for b in row],['🖨 Широкоформатная печать','👕 ДТФ-печать','🛠 Мастерская','Мастерфото','Инструкция по отправке файлов','Тексты писем'])
             event=Event(DIRECTIONS['wideformat']['label']);await worker.on_message(event)
             event=Event(BUTTONS[0]);await worker.on_message(event)
             self.assertIn(self.q.waiting()[0]['name'],event.messages[0][0]);self.assertIn('Первый филиал',event.messages[0][0])
