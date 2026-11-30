@@ -4703,9 +4703,20 @@ async function loadSummary(){
 function sumKpi(label,cur,prev,fmt,opts={}){
   return `<div class="sum-kpi"><div class="k">${label}</div><div class="v">${fmt(cur)}</div><div class="p">${sumDelta(cur,prev,opts.lower)} · было ${fmt(prev)}</div>${opts.note?`<div class="p">${opts.note}</div>`:''}</div>`;
 }
+function sumKnownRevenue(x){return Number(x.liveRevenue??x.revenue)||0;}
+function sumHistoryPanel(d,rg){
+  const rows=d.historicalMonths||[],partial=Number(d.historicalPartialMonths)||0;
+  if(!rows.length&&!partial)return '';
+  const cur=Number(d.cur.historicalRevenue)||0,prev=Number(d.prev.historicalRevenue)||0;
+  return `<div class="v5-box info" style="margin:12px 0"><b>Выручка из предыдущей программы</b><div>За выбранный период: ${fmtRub(cur)}${prev?` · за период сравнения: ${fmtRub(prev)}`:''}. Это полные месячные итоги: частичные продажи Клаудшопа за эти месяцы повторно не прибавляются.</div><div class="status">Чеки, средний чек, прибыль, сотрудники и способы оплаты рассчитаны только по продажам Клаудшопа. Данных для расчёта этих показателей за старые месяцы нет.${rg.bucket!=='month'?' На графике по дням и неделям показаны только продажи Клаудшопа; старые месячные итоги приведены ниже.':''}${partial?' Неполные старые месяцы не включены: для них известен только итог целого месяца.':''}</div>${rows.length?`<details ${d.cur.count?'':'open'}><summary>Посмотреть месячные суммы</summary>${sumTable([{t:'Месяц'},{t:'Филиал'},{t:'Выручка',n:1},{t:'Период'}],rows.map(x=>`<tr><td>${esc(new Date(x.month+'T12:00:00').toLocaleDateString('ru-RU',{month:'long',year:'numeric'}))}</td><td>${esc(x.branch)}</td><td class="n">${fmtRub(x.revenue)}</td><td>${x.period==='cur'?'Выбранный':'Сравнение'}</td></tr>`))}</details>`:''}</div>`;
+}
 function sumInsights(d,rg,prevName){
   const c=d.cur,p=d.prev,out=[];
-  const avgC=c.count?c.revenue/c.count:0,avgP=p.count?p.revenue/p.count:0;
+  const avgC=c.count?sumKnownRevenue(c)/c.count:0,avgP=p.count?sumKnownRevenue(p)/p.count:0;
+  if(c.historicalRevenue||p.historicalRevenue){
+    if(p.revenue>0){const pc=sumPct(c.revenue,p.revenue);out.push(`Выручка ${pc>=0?'выросла':'снизилась'} на <b>${Math.abs(pc).toFixed(1).replace('.',',')}%</b> (${sumDiffRub(c.revenue,p.revenue)}) по сравнению с ${prevName}.`)}
+    return out;
+  }
   if(p.revenue>0){
     const pc=sumPct(c.revenue,p.revenue);
     out.push(`Выручка ${pc>=0?'выросла':'снизилась'} на <b>${Math.abs(pc).toFixed(1).replace('.',',')}%</b> (${sumDiffRub(c.revenue,p.revenue)}) по сравнению с ${prevName}.`);
@@ -4747,13 +4758,13 @@ function sumChart(d,rg){
   return `<svg class="sum-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Выручка по ${rg.bucket==='hour'?'часам':rg.bucket==='day'?'дням':rg.bucket==='week'?'неделям':'месяцам'}">${g}</svg>`;
 }
 function sumTable(head,rows){return `<div style="overflow-x:auto"><table class="sum-table"><thead><tr>${head.map(h=>`<th class="${h.n?'n':''}">${h.t}</th>`).join('')}</tr></thead><tbody>${rows.join('')||`<tr><td colspan="${head.length}" class="status">Нет данных</td></tr>`}</tbody></table></div>`}
-function sumPeopleTable(list){return sumTable([{t:'Название'},{t:'Выручка',n:1},{t:'Продаж',n:1},{t:'Средний чек',n:1},{t:'Изменение',n:1}],list.filter(x=>x.rev||x.prev).map(x=>`<tr><td>${esc(x.name)}</td><td class="n">${fmtRub(x.rev)}</td><td class="n">${x.cnt||0}</td><td class="n">${x.cnt?fmtRub(x.rev/x.cnt):'—'}</td><td class="n">${sumDelta(x.rev,x.prev)}</td></tr>`))}
+function sumPeopleTable(list){return sumTable([{t:'Название'},{t:'Выручка',n:1},{t:'Продаж',n:1},{t:'Средний чек',n:1},{t:'Изменение',n:1}],list.filter(x=>x.rev||x.prev).map(x=>`<tr><td>${esc(x.name)}</td><td class="n">${fmtRub(x.rev)}</td><td class="n">${x.cnt||0}</td><td class="n">${x.cnt?fmtRub(Number(x.liveRev??x.rev)/x.cnt):'—'}</td><td class="n">${sumDelta(x.rev,x.prev)}</td></tr>`))}
 function sumHBars(list,label,maxV){return list.map(x=>`<div class="sum-hbar"><span>${label(x)}</span><div><div class="sum-bar" style="width:${maxV?Math.max(1,x.rev/maxV*100):0}%"></div></div><span class="n">${fmtRub(x.rev)}</span></div>`).join('')}
 function renderSummary(d,rg){
   const c=d.cur,p=d.prev,per=sumState.period;
   const curName=sumLabel(per,rg.from,rg.partial?rg.fullTo:rg.to),prevName=sumLabel(per,rg.pFrom,rg.partial?rg.fullPTo:rg.pTo);
   const prevShort=sumPrevShort(per,rg,prevName);
-  const avg=x=>x.count?x.revenue/x.count:0,margin=x=>x.revenue-x.cost,clubShare=x=>x.count?x.club/x.count*100:0;
+  const avg=x=>x.count?sumKnownRevenue(x)/x.count:0,margin=x=>sumKnownRevenue(x)-x.cost,clubShare=x=>x.count?x.club/x.count*100:0;
   const items=d.items||[];
   const movers=items.filter(x=>x.prev>0||x.rev>0).map(x=>({...x,diff:x.rev-x.prev}));
   const up=[...movers].sort((a,b)=>b.diff-a.diff).filter(x=>x.diff>0).slice(0,8),down=[...movers].sort((a,b)=>a.diff-b.diff).filter(x=>x.diff<0).slice(0,8);
@@ -4764,6 +4775,7 @@ function renderSummary(d,rg){
   const hMax=Math.max(0,...(d.hours||[]).map(x=>x.rev)),wMax=Math.max(0,...(d.weekdays||[]).map(x=>x.rev));
   const ins=sumInsights(d,rg,per==='day'?'тем же днём прошлой недели':'прошлым периодом');
   $('sumBody').innerHTML=`<div class="sum-period"><b>${esc(curName)}</b>${rg.partial?' (период ещё идёт — данные по текущий момент)':''} · сравнение с ${esc(prevShort)}${rg.partial?', за такой же отрезок времени':''}${sumState.branch?` · филиал «${esc(salesBranches.find(b=>String(b.id)===String(sumState.branch))?.name||'')}»`:' · все филиалы'}</div>
+  ${sumHistoryPanel(d,rg)}
   <div class="sum-kpis">
     ${sumKpi('Выручка',c.revenue,p.revenue,fmtRub)}
     ${sumKpi('Продаж (чеков)',c.count,p.count,v=>Number(v||0).toLocaleString('ru-RU'))}
@@ -4773,7 +4785,7 @@ function renderSummary(d,rg){
     ${sumKpi('Продажи по клубной карте',clubShare(c),clubShare(p),v=>Math.round(v)+'%')}
     ${sumKpi('Новые клиенты клуба',c.newCustomers,p.newCustomers,v=>Number(v||0).toLocaleString('ru-RU'))}
     ${sumKpi('Возвраты',c.returns,p.returns,fmtRub,{lower:1,note:c.returnsCount?`${c.returnsCount} шт.`:''})}
-    ${per!=='day'?sumKpi('Выручка за смену',c.shifts?c.revenue/c.shifts:0,p.shifts?p.revenue/p.shifts:0,fmtRub,{note:`смен: ${c.shifts}`}):''}
+    ${per!=='day'?sumKpi('Выручка за смену',c.shifts?sumKnownRevenue(c)/c.shifts:0,p.shifts?sumKnownRevenue(p)/p.shifts:0,fmtRub,{note:`смен: ${c.shifts}`}):''}
   </div>
   ${ins.length?`<ul class="sum-ins">${ins.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}
   <div class="sum-sec"><h3>Выручка по ${rg.bucket==='hour'?'часам':rg.bucket==='day'?'дням':rg.bucket==='week'?'неделям':'месяцам'}</h3>
@@ -4822,9 +4834,9 @@ function renderSumCompare(all,list,rg){
   const payLabel=m=>m==='on_pickup'?'При получении':(V4_PAY_LABELS[m]||m);
   const methods=[...new Set([all,...list].flatMap(x=>(x.d.payments||[]).filter(p=>Number(p.amt)).map(p=>p.method)))];
   const total=Number(all.d.cur.revenue)||0;
-  const avg=c=>c.count?c.revenue/c.count:0;
+  const avg=c=>c.count?sumKnownRevenue(c)/c.count:0;
   const pay=(x,m)=>Number((x.d.payments||[]).find(p=>p.method===m)?.amt||0);
-  const row=(x,isTotal)=>{const c=x.d.cur,p=x.d.prev;return `<tr class="${isTotal?'sum-total':'sum-click'}" data-b="${x.id??''}" title="Открыть подробную сводку"><td>${esc(x.name)}</td><td class="n">${fmtRub(c.revenue)}</td><td class="n">${total?Math.round(c.revenue/total*100):0}%</td><td class="n">${sumDelta(c.revenue,p.revenue)}</td><td class="n">${Number(c.count||0).toLocaleString('ru-RU')}</td><td class="n">${c.count?fmtRub(avg(c)):'—'}</td><td class="n">${sumDelta(avg(c),avg(p))}</td><td class="n">${fmtRub(c.revenue-c.cost)}</td><td class="n">${c.shifts?fmtRub(c.revenue/c.shifts):'—'}</td><td class="n">${fmtRub(c.returns)}</td>${methods.map(m=>`<td class="n">${fmtRub(pay(x,m))}</td>`).join('')}</tr>`};
+  const row=(x,isTotal)=>{const c=x.d.cur,p=x.d.prev;return `<tr class="${isTotal?'sum-total':'sum-click'}" data-b="${x.id??''}" title="Открыть подробную сводку"><td>${esc(x.name)}</td><td class="n">${fmtRub(c.revenue)}</td><td class="n">${total?Math.round(c.revenue/total*100):0}%</td><td class="n">${sumDelta(c.revenue,p.revenue)}</td><td class="n">${Number(c.count||0).toLocaleString('ru-RU')}</td><td class="n">${c.count?fmtRub(avg(c)):'—'}</td><td class="n">${sumDelta(avg(c),avg(p))}</td><td class="n">${fmtRub(sumKnownRevenue(c)-c.cost)}</td><td class="n">${c.shifts?fmtRub(sumKnownRevenue(c)/c.shifts):'—'}</td><td class="n">${fmtRub(c.returns)}</td>${methods.map(m=>`<td class="n">${fmtRub(pay(x,m))}</td>`).join('')}</tr>`};
   const sorted=[...list].sort((a,b)=>b.d.cur.revenue-a.d.cur.revenue);
   const maxRev=Math.max(0,...list.map(x=>Number(x.d.cur.revenue)||0));
   const active=sorted.filter(x=>x.d.cur.revenue>0||x.d.prev.revenue>0);
@@ -4837,6 +4849,7 @@ function renderSumCompare(all,list,rg){
     if(a.length>1)ins.push(`Самый высокий средний чек у <b>${esc(a[0].name)}</b> (${fmtRub(avg(a[0].d.cur))}), самый низкий у <b>${esc(a[a.length-1].name)}</b> (${fmtRub(avg(a[a.length-1].d.cur))}).`);
   }
   $('sumBody').innerHTML=`<div class="sum-period"><b>${esc(curName)}</b>${rg.partial?' (период ещё идёт — данные по текущий момент)':''} · сравнение филиалов · изменение считается по сравнению с ${esc(sumPrevShort(per,rg,prevName))}</div>
+  ${sumHistoryPanel(all.d,rg)}
   <div class="sum-kpis">${sumKpi('Выручка, все филиалы',all.d.cur.revenue,all.d.prev.revenue,fmtRub)}${sumKpi('Продаж, все филиалы',all.d.cur.count,all.d.prev.count,v=>Number(v||0).toLocaleString('ru-RU'))}${sumKpi('Средний чек, все филиалы',avg(all.d.cur),avg(all.d.prev),fmtRub)}</div>
   ${ins.length?`<ul class="sum-ins">${ins.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}
   <div class="sum-sec"><h3>Выручка по филиалам</h3><div class="sum-hbars-wide">${sumHBars(sorted.map(x=>({name:x.name,rev:Number(x.d.cur.revenue)||0})),x=>esc(x.name),maxRev)}</div></div>

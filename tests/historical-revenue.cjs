@@ -1,0 +1,15 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),{parseHTML}=require('linkedom');
+const html=fs.readFileSync('index.html','utf8');for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))if(m[1].trim())new vm.Script(m[1]);
+const {document}=parseHTML('<body><div id="sumBody"></div></body>');
+const ctx=vm.createContext({document,$:id=>document.getElementById(id),sumState:{period:'year',branch:''},fmtRub:x=>String(Number(x)||0),esc:x=>String(x??''),sumLabel:()=> '2026',sumPct:(a,b)=>b?(a-b)/b*100:0,sumDelta:()=>'',sumDiffRub:()=>'',sumFmtDay:()=>'',sumBucketLabel:()=>'',SUM_WD:['','Пн','Вт','Ср','Чт','Пт','Сб','Вс'],SUM_CUR:'blue',SUM_PREV:'orange',V4_PAY_LABELS:{},salesBranches:[]});
+const a=html.indexOf('function sumKpi('),b=html.indexOf('async function loadSumCompare(',a);vm.runInContext(html.slice(a,b),ctx);
+const defaults={discount:0,points:0,club:0,noCostItems:0,returns:0,returnsCount:0,newCustomers:0,shifts:1};
+const d={cur:{...defaults,revenue:1100,liveRevenue:100,historicalRevenue:1000,count:2,cost:20},prev:{...defaults,revenue:0,count:0,cost:0},historicalMonths:[{period:'cur',month:'2026-01-01',branch:'Филиал А',revenue:1000}],branches:[{name:'Филиал А',rev:1100,liveRev:100,cnt:2,prev:0}],series:[],prevSeries:[]};
+const rg={from:new Date('2026-01-01'),to:new Date('2027-01-01'),pFrom:new Date('2025-01-01'),pTo:new Date('2026-01-01'),bucket:'month'};
+ctx.renderSummary(d,rg);
+const kpi=name=>[...document.querySelectorAll('.sum-kpi')].find(x=>x.querySelector('.k')?.textContent===name)?.querySelector('.v').textContent;
+assert.equal(kpi('Выручка'),'1100');assert.equal(kpi('Средний чек'),'50');assert.equal(kpi('Валовая прибыль'),'80');assert(document.getElementById('sumBody').textContent.includes('Филиал А'));assert(document.getElementById('sumBody').textContent.includes('предыдущей программы'));
+assert.equal(ctx.sumKnownRevenue({revenue:250}),250);assert.equal(ctx.sumKnownRevenue({revenue:1100,liveRevenue:100}),100);
+assert(ctx.sumHistoryPanel({...d,historicalMonths:[],historicalPartialMonths:1},{bucket:'day'}).includes('Неполные старые месяцы'));
+assert.equal(ctx.sumHistoryPanel({cur:{},prev:{}},{bucket:'month'}),'');
+console.log('PASS: historical revenue panel and monthly rows; combined revenue; averages/profit exclude historic aggregates; old payload compatibility; partial month notice; inline syntax');

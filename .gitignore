@@ -3,3 +3,6 @@
 windows-pos/bin/
 windows-pos/obj/
 dist/
+
+# Private financial seed; monthly figures are stored in Supabase.
+/historical_revenue_import_private.sql
