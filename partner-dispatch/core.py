@@ -185,7 +185,12 @@ class Queue:
             return dict(r) if r else None
 
     def path(self,row):
-        return self.root/'files'/str(row['id'])/row['name']
+        path=self.root/'files'/str(row['id'])/row['name']
+        fallback=getattr(self,'fallback_root',None)
+        if fallback and not path.exists():
+            old=Path(fallback)/'files'/str(row['id'])/row['name']
+            if old.is_file():return old
+        return path
 
     def waiting(self,direction='wideformat'):
         with self.lock:
@@ -333,7 +338,8 @@ def build_archive(queue:Queue,batchid:str,progress=None):
                     digest=hashlib.file_digest(f,'sha256').hexdigest()
                 if digest!=r['sha256']:raise UserError('Контрольная сумма файла не совпадает. Отправка остановлена.')
                 arc=('Полароид/'+(f'{index:04d}/' if counts[r['name'].casefold()]>1 else '')+r['name'])
-                archive.write(source,arc)
+                # Fast lossless compression for large TIFF originals; encoded PNG/JPG stay stored.
+                archive.write(source,arc,compress_type=zipfile.ZIP_DEFLATED if source.suffix.lower() in ('.tif','.tiff') else zipfile.ZIP_STORED,compresslevel=1)
                 if progress:progress(index,len(rows))
         os.replace(temp,dest)
         return dest

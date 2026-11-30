@@ -95,7 +95,8 @@ class BotFeatures:
     async def broadcast_loop(self,worker):
         # No queue broadcasts on upload/delete/send. Only due schedule reminders.
         while worker.running:
-            try:await self.remind(worker.client,worker.recipient)
+            try:
+                if worker.active:await self.remind(worker.client,worker.recipient)
             except asyncio.CancelledError:raise
             except Exception:worker.log('Напоминание о ближайшей отправке ожидает восстановления связи.')
             await asyncio.sleep(10)

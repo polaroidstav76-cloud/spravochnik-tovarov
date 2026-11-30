@@ -1,6 +1,7 @@
 """Windows 10/11 desktop launcher. Settings stay on the user's machine."""
 from __future__ import annotations
 import asyncio
+import sqlite3
 import ctypes
 import json
 import platform
@@ -24,10 +25,11 @@ from services import Settings,Disk,smtp_connect,check_dedicated_bot,protect
 from bridge_client import BridgeClient
 from handoff import Handoff
 from worker import Worker
+from failover import RuntimeClient
 from wizard import Wizard
 
 BASE=Path(__file__).resolve().parent
-VERSION='0.16'
+VERSION='0.17'
 FIELDS=[('api_id','Telegram API ID',False),('api_hash','Telegram API hash',True),('bot_token','Токен отдельного бота',True),
         ('disk_client_id','ClientID приложения Яндекс Диска (для получения токена)',False),('disk_token','OAuth-токен Яндекс Диска',True),('sender','Яндекс Почта — отправитель',False),('smtp_password','Пароль приложения Яндекс Почты',True),
         ('recipient','Получатель (сначала тестовый)',False)]
@@ -60,7 +62,16 @@ class App:
         self.c.setdefault('owner_code',secrets.token_urlsafe(18))
         self.c.setdefault('join_code',secrets.token_urlsafe(18))
         self.c.setdefault('responsible_code',secrets.token_urlsafe(18))
-        self.q=Queue(folder);self.handoff=Handoff(self.q)
+        data_folder=folder
+        if self.c.get('runtime_cluster'):
+            data_folder=folder/('cluster-'+self.c['runtime_cluster']);data_folder.mkdir(parents=True,exist_ok=True)
+            if self.c.get('runtime_role')=='primary' and not (data_folder/'queue.sqlite3').exists() and (folder/'queue.sqlite3').exists():
+                original=sqlite3.connect(folder/'queue.sqlite3');target=sqlite3.connect(data_folder/'queue.sqlite3')
+                original.backup(target);original.close();target.close()
+        self.q=Queue(data_folder);self.handoff=Handoff(self.q)
+        if data_folder!=folder and self.c.get('runtime_role')=='primary':self.q.fallback_root=folder
+        try:self.c.update(json.loads(self.q.setting('cluster_local:shared','{}')))
+        except (ValueError,TypeError):pass
         self.messages=threadqueue.Queue();self.worker=None;self.thread=None;self.bridge_pairing=False
         root.title('Клаудшоп — заказы партнёрам · @perezakazi_bot');width=min(1040,root.winfo_screenwidth()-50);height=min(810,root.winfo_screenheight()-90)
         root.geometry(f'{width}x{height}');root.minsize(min(900,width),min(650,height))
@@ -173,6 +184,14 @@ class App:
         for key,label,width in [('direction','Направление',150),('name','Файл',430),('state','Состояние',220)]:
             self.instant_table.heading(key,text=label);self.instant_table.column(key,width=width)
         self.instant_table.pack(fill='both',expand=True,pady=6)
+        reserve=ttk.Frame(notebook,padding=12);notebook.add(reserve,text='Резервирование')
+        ttk.Label(reserve,text='Основной: Тухачевского 26/10. Запасной: Тухачевского 26/4.\nОба компьютера включены, программа и один и тот же Telegram-бот настроены на обоих.\nРаботает один компьютер; другой ждёт. Очередь и статусы синхронизируются через Клаудшоп.\nПереключение при потере связи — примерно через минуту. Старые версии бота нужно остановить.',wraplength=870).pack(anchor='w',pady=8)
+        ttk.Button(reserve,text='Этот ПК — основной (26/10)',command=lambda:self.runtime_setup('create')).pack(anchor='w',pady=6)
+        ttk.Button(reserve,text='Создать код для запасного ПК',command=lambda:self.runtime_setup('code')).pack(anchor='w',pady=6)
+        self.runtime_code=ttk.Entry(reserve,width=44);self.runtime_code.pack(anchor='w',pady=6)
+        ttk.Button(reserve,text='Этот ПК — запасной (26/4): подключить по коду',command=lambda:self.runtime_setup('join')).pack(anchor='w',pady=6)
+        self.runtime_status=ttk.Label(reserve,text='Резервирование не подключено',wraplength=850);self.runtime_status.pack(anchor='w',pady=12)
+        ttk.Label(reserve,text='На основном сначала сохраните подключение к Клаудшопу для филиала 26/10.\nПосле назначения роли перезапустите программу. На обоих сохраните токены Telegram, Диска и пароль почты.\nСотрудников повторно подключать не нужно. Если результат письма неизвестен, проверьте почту: повтор не выполняется вслепую.',wraplength=850).pack(anchor='w',pady=8)
         history=ttk.Frame(notebook,padding=12);notebook.add(history,text='История и уведомления')
         options=ttk.Frame(history);options.pack(fill='x')
         ttk.Label(options,text='Ответственный филиал:').grid(row=0,column=0,sticky='w')
@@ -203,6 +222,32 @@ class App:
         self.refresh()
         if self.background_mode:root.withdraw()
         if '--autostart' in sys.argv:root.after(1200,lambda:self.start(automatic=True))
+
+    def runtime_setup(self,action):
+        if self.thread and self.thread.is_alive():messagebox.showinfo('Резервирование','Сначала остановите бота кнопкой «Остановить».');return
+        if not self.save_partial():return
+        config=dict(self.c);code=self.runtime_code.get().strip()
+        if not config.get('bot_token'):messagebox.showinfo('Резервирование','Сохраните токен одного и того же бота на обоих ПК.');return
+        if action=='create' and not config.get('bridge_token'):messagebox.showinfo('Резервирование','Сначала подключите основную программу к Клаудшопу на вкладке мастерской для филиала 26/10.');return
+        def run():
+            try:
+                token=config.get('bridge_token','') if action=='create' else config.get('runtime_token','')
+                payload={'bot_id':int(config['bot_token'].split(':')[0]),'label':platform.node()[:80]}
+                if action=='join':payload['code']=code
+                result=RuntimeClient(token).request(action,payload)
+                if action=='code':
+                    def show():self.runtime_code.delete(0,'end');self.runtime_code.insert(0,result['code']);self.runtime_status.configure(text='Скопируйте этот одноразовый код в программу запасного ПК. Код действует сутки.')
+                    self.root.after(0,show)
+                else:
+                    config.update(runtime_token=result['token'],runtime_cluster=result['cluster'],runtime_role=result['role']);self.settings.save(config);self.c=config
+                    self.root.after(0,lambda:self.runtime_status.configure(text='Роль сохранена. Закройте программу и запустите её заново. Исходная очередь и файлы сохранены в прежней папке.'))
+            except Exception as error:self.log(str(error) if isinstance(error,(UserError,ConnectionError)) else 'Не удалось настроить резервирование. Проверьте подключение.')
+        threading.Thread(target=run,daemon=True).start()
+
+    def queue_active(self):
+        if self.worker and self.worker.runtime and not self.worker.active:
+            messagebox.showinfo('Запасной компьютер','Изменяйте очередь на активном компьютере или в Telegram-боте. Этот ПК сейчас ожидает.');return False
+        return True
 
     def log(self,text):self.messages.put(str(text))
 
@@ -264,6 +309,8 @@ class App:
 
     def start(self,automatic=False):
         if self.thread and self.thread.is_alive():return
+        if self.c.get('runtime_cluster') and self.q.root.name!='cluster-'+self.c['runtime_cluster']:
+            self.log('Перезапустите программу после подключения резервирования.');return
         self.want_running=True;self.reconnect_at=time.monotonic()+60
         if automatic:
             try:self.c=self.config()
@@ -287,6 +334,7 @@ class App:
         if self.worker:self.worker.stop()
 
     def save_schedule(self):
+        if not self.queue_active():return False
         value=self.dispatch_time.get().strip()
         from schedule_slots import parse_times
         try:values=parse_times(value)
@@ -301,6 +349,7 @@ class App:
         return True
 
     def save_dtf_schedule(self):
+        if not self.queue_active():return False
         value=self.dtf_time.get().strip();days=[str(i) for i,var in enumerate(self.dtf_days) if var.get()]
         if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',value) or not days:
             messagebox.showerror('ДТФ','Укажите время ЧЧ:ММ и хотя бы один день недели.');return False
@@ -315,6 +364,7 @@ class App:
         self.q.set_setting('dtf_automatic',int(self.dtf_auto.get()))
 
     def send_dtf(self):
+        if not self.queue_active():return False
         if not self.worker or not self.thread or not self.thread.is_alive():messagebox.showinfo('ДТФ','Сначала запустите бота.');return
         if not self.c.get('dtf_recipient'):messagebox.showinfo('ДТФ','Сохраните тестовую почту ДТФ.');return
         rows=self.q.waiting('dtf')
@@ -388,6 +438,7 @@ class App:
 
 
     def send(self):
+        if not self.queue_active():return False
         if not self.worker or not self.thread or not self.thread.is_alive():messagebox.showinfo('Отправка','Сначала запустите бота.');return
         if not self.q.setting('owner'):messagebox.showinfo('Отправка','Сначала подключите владельца через кнопку «Подключить сотрудников».');return
         if not messagebox.askyesno('Подтвердите отправку',f'Отправить всю общую очередь: {len(self.q.waiting())} файлов?'):return
@@ -397,6 +448,7 @@ class App:
         except UserError as e:messagebox.showinfo('Отправка',str(e))
 
     def delete(self):
+        if not self.queue_active():return False
         selected=self.table.selection()
         if not selected:return
         id=int(selected[0]);row=self.q.file(id)
@@ -412,10 +464,13 @@ class App:
         with self.q.lock:
             batch=self.q.db.execute("select * from batches where state='uncertain' order by created limit 1").fetchone()
         if not batch:messagebox.showinfo('Проверка','Неопределённых отправок нет.');return
-        answer=messagebox.askyesnocancel('Проверьте почту',f'Письмо по заказу {batch["id"][:8]} НАЙДЕНО в ящике {batch["recipient"]}?\n\nДа — отметить отправленным.\nНет — передать заказ в ручной режим после проверки почты.\nОтмена — ничего не менять.')
+        answer=messagebox.askyesnocancel('Проверьте почту',f'Письмо по заказу {batch["id"][:8]} НАЙДЕНО в ящике {batch["recipient"]}?\n\nДа — отметить отправленным.\nНет — разрешить повтор после проверки почты.\nОтмена — ничего не менять.')
         if answer is None:return
-        if answer:self.q.reset_uncertain(batch['id'],confirmed_received=True)
-        else:self.handoff.pause(batch['id'],'uncertain','Письмо не найдено по проверке владельца. Требуется ручная отправка.')
+        if self.worker and self.worker.runtime:
+            if not self.queue_active():return
+            future=asyncio.run_coroutine_threadsafe(self.worker.runtime.resolve_mail(batch['id'],answer),self.worker.loop)
+            future.add_done_callback(lambda f:self.log('Результат письма сохранён в общем журнале.' if f.exception() is None else 'Не удалось подтвердить общий журнал. Повтор пока остановлен.'));return
+        self.q.reset_uncertain(batch['id'],confirmed_received=answer)
         self.log('Результат письма уточнён по вашей проверке.')
 
     def autostart(self):
@@ -536,6 +591,7 @@ class App:
             try:text=self.messages.get_nowait()
             except threadqueue.Empty:break
             self.logs.configure(state='normal');self.logs.insert('end',datetime.now().strftime('%H:%M:%S')+' '+text+'\n');self.logs.see('end');self.logs.configure(state='disabled')
+        self.runtime_status.configure(text=self.q.setting('cluster_local:status','Резервирование '+('подключено — '+self.c.get('runtime_role','') if self.c.get('runtime_token') else 'не подключено')))
         instant_rows=self.q.waiting('workshop')+self.q.waiting('photo30')+self.q.waiting('masterphoto')
         previous=set(self.instant_table.get_children())
         for row in instant_rows:

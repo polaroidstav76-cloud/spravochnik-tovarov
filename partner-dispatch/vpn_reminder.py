@@ -20,7 +20,7 @@ class VpnReminder:
     async def run(self):
         while self.w.running:
             try:
-                if self.w.c.get('bridge_token'):
+                if self.w.active and self.w.c.get('bridge_token'):
                     slots=self.slots();await asyncio.to_thread(BridgeClient(self.w.c['bridge_token']).request,'vpn_schedule',{'slots':slots});self.last_slots=slots
             except asyncio.CancelledError:raise
             except Exception:self.w.log('Напоминание о VPN в Клаудшопе ожидает подключения. Очередь печати сохранена.')

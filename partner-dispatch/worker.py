@@ -21,6 +21,8 @@ from dtf_review import DtfReview
 from masterphoto import Masterphoto,INSTRUCTIONS
 from retry_policy import RetryPolicy
 from message_routing import MessageRouting
+from transfer_cache import TransferCache
+from failover import Failover,GuardedClient
 import mail_templates
 from services import Disk, email_for, smtp_connect, check_dedicated_bot
 
@@ -29,12 +31,28 @@ class Worker:
     def __init__(self,queue,config,log):
         self.q=queue;self.c=config;self.log=log
         self.client=None;self.running=True;self.loop=None
-        self.cached={};self.retry_at={};self.tasks=[];self.monitor=Monitoring(queue);self.handoff=Handoff(queue);self.features=BotFeatures(queue);self.local_delivery=LocalDelivery(self);self.cards=ProgressCards(self);self.vpn=VpnReminder(self);self.dtf_review=DtfReview(self);self.masterphoto=Masterphoto(self);self.retries=RetryPolicy(self);self.routing=MessageRouting(self.q);self.q.set_setting('runtime_version','0.16')
+        self.cached={};self.retry_at={};self.tasks=[];self.monitor=Monitoring(queue);self.handoff=Handoff(queue);self.features=BotFeatures(queue);self.local_delivery=LocalDelivery(self);self.cards=ProgressCards(self);self.vpn=VpnReminder(self);self.dtf_review=DtfReview(self);self.masterphoto=Masterphoto(self);self.retries=RetryPolicy(self);self.routing=MessageRouting(self.q);self.transfer_cache=TransferCache(self);self.runtime=Failover(self) if config.get('runtime_token') else None;self.q.set_setting('runtime_version','0.17')
         with self.q.lock:
             rejected=[r[0] for r in self.q.db.execute("select id from files where state='cancelled' and error is not null")]
         for file_id in rejected:self.q.discard_rejected(file_id)
         with self.q.lock,self.q.db:
             self.q.db.execute("update batches set state='uncertain',notified=0,error='Ручная отправка отключена. Проверьте почту и отметьте результат в программе перед повтором.' where state='manual'")
+
+    @property
+    def active(self):return self.runtime is None or self.runtime.active
+
+    async def begin_smtp(self,bid):
+        if self.runtime:await self.runtime.claim_mail(bid)
+        accepted=self.q.accept_smtp(bid)
+        if not accepted and self.runtime:await self.runtime.mail_result(bid,'not_sent')
+        return accepted
+
+    async def end_smtp(self,bid,status):
+        if self.runtime:
+            try:await self.runtime.mail_result(bid,status)
+            except Exception:
+                self.q.transition(bid,'submitting','uncertain',error='Сервер не подтвердил общий журнал письма. Проверьте ящик перед повтором.');return False
+        return True
 
     def stop(self):
         self.running=False
@@ -72,6 +90,10 @@ class Worker:
         await event.respond(text,buttons=buttons,parse_mode=None)
 
     async def on_message(self,event):
+        if self.runtime:await self.runtime.ingest('message',event);return
+        await self.process_message(event)
+
+    async def process_message(self,event):
         if not event.is_private:return
         if getattr(event,'document',None) and self.q.user(event.sender_id):
             event._dispatch_direction=self.routing.resolve(event,self.direction(event.sender_id))
@@ -83,6 +105,10 @@ class Worker:
         await self._on_message(event)
 
     async def on_album(self,event):
+        if self.runtime:await self.runtime.ingest('album',event);return
+        await self.process_album(event)
+
+    async def process_album(self,event):
         if not event.is_private or not self.q.user(event.sender_id):return
         first=min(event.messages,key=lambda m:m.id)
         from types import SimpleNamespace
@@ -240,6 +266,10 @@ class Worker:
         await self.reply(event,'Выберите файл для удаления. Номер отличает файлы с одинаковым названием.',buttons)
 
     async def on_callback(self,event):
+        if self.runtime:await self.runtime.ingest('callback',event);return
+        await self.process_callback(event)
+
+    async def process_callback(self,event):
         query_id=getattr(getattr(event,'query',None),'query_id',None)
         if query_id is not None and not self.q.accept_event('callback',str(query_id)):
             await event.answer();return
@@ -316,6 +346,7 @@ class Worker:
 
     async def download_loop(self):
         while self.running:
+            if not self.active:await asyncio.sleep(1);continue
             r=self.q.download_candidate(time.time())
             if not r:await asyncio.sleep(2);continue
             dest=self.q.path(r);temp=dest.with_suffix(dest.suffix+'.part');invalid_art=False
@@ -402,59 +433,77 @@ class Worker:
         if not rows:
             if b.get('remote_path'):await asyncio.to_thread(disk.remove_generated,b['remote_path'])
             self.q.transition(bid,b['state'],'cancelled');return
-        if any(r['state']!='ready' for r in rows):return
+        if any(r['state']!='ready' for r in rows) and not self.transfer_cache.get(bid):return
         if not self.q.transition(bid,'collecting','packing'):return
         self.retries.started(bid)
         chat=int(self.q.setting('batch_progress:'+bid,self.q.setting('owner','0')) or 0)
         title='📦 '+DIRECTIONS[b['direction']]['label']+' · '+str(len(rows))+' файлов'
         await self.cards.update('batch:'+bid,chat,title,'1/4 · Собираем заказ…',force=True)
         try:
-            if b.get('remote_path'):await asyncio.to_thread(disk.remove_generated,b['remote_path'])
-            artifact=rows[0]['name'] if b['direction']=='workshop' else 'Полароид-ДТФ.png' if b['direction']=='dtf' else 'Полароид.zip'
-            if b['direction']=='workshop':
-                archive=self.q.path(rows[0])
-                def verify_original():
-                    with archive.open('rb') as file:
-                        if archive.stat().st_size!=rows[0]['size'] or hashlib.file_digest(file,'sha256').hexdigest()!=rows[0]['sha256']:raise UserError('Исходник мастерской изменился.')
-                await asyncio.to_thread(verify_original)
-            elif b['direction']=='dtf':
-                review=self.dtf_review.get(bid)
-                if review and review['approved'] and review['fingerprint']==self.dtf_review.fingerprint(bid):
-                    archive=await asyncio.to_thread(self.dtf_review.artifact,bid)
-                else:
-                    archive=await asyncio.to_thread(build_sheet,self.q,bid,self.cards.thread_callback('batch:'+bid,chat,title,'2/4 · Формирование холста…'))
-                    self.retries.proof_only(bid)
-                    if self.dtf_review.prepare(bid,archive,chat):
-                        await self.dtf_review.show(bid)
-                        await self.cards.update('batch:'+bid,chat,title,'👀 Предпросмотр готов. Автоотправка через 5 минут. «Исправить макет» остановит таймер.',force=True)
-                    return
-            else:archive=await asyncio.to_thread(build_archive,self.q,bid,self.cards.thread_callback('batch:'+bid,chat,title,'2/4 · Архивирование…'))
-            remote=f'disk:/Cloudshop-Print/{bid}_{uuid.uuid4().hex}/{artifact}'
-            if not self.q.transition(bid,'packing','uploading',remote_path=remote):return
-            await self.cards.update('batch:'+bid,chat,title,'3/4 · Загружаем на Яндекс Диск…',force=True)
-            link=await asyncio.to_thread(disk.upload,archive,remote,self.cards.thread_callback('batch:'+bid,chat,title,'3/4 · Загружаем на Яндекс Диск…'))
-            if not self.q.transition(bid,'uploading','ready',link=link):
-                await asyncio.to_thread(disk.remove_generated,remote);return
+            try:cached=await asyncio.to_thread(self.transfer_cache.reuse,bid,disk)
+            except __import__('services').RemoteMissing:cached=None
+            if cached:
+                remote,link=cached
+                if not self.q.transition(bid,'packing','ready',remote_path=remote,link=link):return
+                await self.cards.update('batch:'+bid,chat,title,'Файл уже на Диске и проверен. Повторная загрузка не нужна; отправляем письмо.',force=True)
+            else:
+                if any(r['state']!='ready' for r in rows):
+                    with self.q.lock,self.q.db:self.q.db.execute('delete from transfer_cache where batch=?',(bid,))
+                    self.q.transition(bid,'packing','collecting');return
+                artifact=rows[0]['name'] if b['direction']=='workshop' else 'Полароид-ДТФ.png' if b['direction']=='dtf' else 'Полароид.zip'
+                if b['direction']=='workshop':
+                    archive=self.q.path(rows[0])
+                    def verify_original():
+                        with archive.open('rb') as file:
+                            if archive.stat().st_size!=rows[0]['size'] or hashlib.file_digest(file,'sha256').hexdigest()!=rows[0]['sha256']:raise UserError('Исходник мастерской изменился.')
+                    await asyncio.to_thread(verify_original)
+                elif b['direction']=='dtf':
+                    review=self.dtf_review.get(bid)
+                    if review and review['approved'] and review['fingerprint']==self.dtf_review.fingerprint(bid):
+                        archive=await asyncio.to_thread(self.dtf_review.artifact,bid)
+                    else:
+                        archive=await asyncio.to_thread(build_sheet,self.q,bid,self.cards.thread_callback('batch:'+bid,chat,title,'2/4 · Формирование холста…'))
+                        self.retries.proof_only(bid)
+                        if self.dtf_review.prepare(bid,archive,chat):
+                            await self.dtf_review.show(bid)
+                            await self.cards.update('batch:'+bid,chat,title,'👀 Предпросмотр готов. Автоотправка через 5 минут. «Исправить макет» остановит таймер.',force=True)
+                        return
+                else:archive=await asyncio.to_thread(build_archive,self.q,bid,self.cards.thread_callback('batch:'+bid,chat,title,'2/4 · Архивирование…'))
+                remote=b.get('remote_path') or f'disk:/Cloudshop-Print/{bid}_{uuid.uuid4().hex}/{artifact}'
+                if not self.q.transition(bid,'packing','uploading',remote_path=remote):return
+                await self.cards.update('batch:'+bid,chat,title,'3/4 · Загружаем на Яндекс Диск…',force=True)
+                upload_started=time.monotonic()
+                link=await asyncio.to_thread(disk.upload,archive,remote,self.cards.thread_callback('batch:'+bid,chat,title,'3/4 · Загружаем на Яндекс Диск…',bytes_progress=True))
+                self.q.set_setting('disk_seconds:'+bid,round(time.monotonic()-upload_started,1))
+                self.transfer_cache.save(bid,remote,link,getattr(disk,'last_verified',None))
+                if not self.q.transition(bid,'uploading','ready',link=link):
+                    await asyncio.to_thread(disk.remove_generated,remote);return
             b=self.q.batch(bid)
             await self.cards.update('batch:'+bid,chat,title,'4/4 · Файлы на Диске. Отправляем письмо…',force=True)
             # Login happens before the irreversible boundary; deletion is still possible here.
+            mail_started=time.monotonic()
             smtp=await asyncio.to_thread(smtp_connect,self.c)
             try:
                 if b['direction']=='dtf':b['layout_description']=self.q.setting('dtf_layout:'+bid)
                 msg=email_for({**self.c,'email_template:'+b['direction']:mail_templates.template(self.q,b['direction'])},b,rows)
-                if not self.q.accept_smtp(bid):return
+                if not await self.begin_smtp(bid):return
                 try:
                     await asyncio.to_thread(smtp.send_message,msg)
                 except (smtplib.SMTPRecipientsRefused,smtplib.SMTPSenderRefused,smtplib.SMTPDataError):
+                    if not await self.end_smtp(bid,'not_sent'):return
                     self.q.transition(bid,'submitting','collecting',error='Почтовый сервер отказал в отправке. Заказ сохранён.')
                     self.q.set_setting('retry_at:'+bid,time.time()+60)
                     self.log('Почтовый сервер отказал в отправке. Будет повтор через минуту.')
                     self.retries.failed(bid,'Почтовый сервер отказал в отправке.')
                 except Exception:
+                    await self.end_smtp(bid,'uncertain')
                     self.q.transition(bid,'submitting','uncertain',error='Почтовый сервер не подтвердил результат. Проверьте тестовый ящик перед повтором.')
                     self.log('Результат письма не определён. Автоповтор остановлен, чтобы не создать дубль.')
                 else:
+                    if not await self.end_smtp(bid,'sent'):return
                     self.q.transition(bid,'submitting','sent',error=None)
+                    self.q.set_setting('mail_seconds:'+bid,round(time.monotonic()-mail_started,1))
+                    self.log('Время отправки: Диск '+self.q.setting('disk_seconds:'+bid,'—')+' с, почта '+self.q.setting('mail_seconds:'+bid,'—')+' с.')
                     self.log(f'Письмо принято почтовым сервером: {len(rows)} файлов.')
             finally:
                 try:await asyncio.to_thread(smtp.close)
@@ -526,13 +575,14 @@ class Worker:
     async def schedule_loop(self,direction='wideformat'):
         while self.running:
             try:
+                if not self.active:await asyncio.sleep(1);continue
                 prefix='dtf_' if direction=='dtf' else ''
                 if direction in ('workshop','photo30'):
                     ready=bool(self.c.get('bridge_token')) if direction=='photo30' else bool(self.recipient(direction))
                     if ready:self.q.claim_immediate(self.recipient(direction),time.time(),direction)
                 elif direction!='masterphoto' and self.q.setting(prefix+'automatic','0')=='1' and self.recipient(direction):self.q.claim(self.recipient(direction),time.time(),direction=direction)
                 b=self.q.active_batch(direction)
-                if b:await self.process_batch(b)
+                if b and (not self.runtime or await self.runtime.ensure_artifact(b)):await self.process_batch(b)
             except asyncio.CancelledError:raise
             except Exception:self.log('Не удалось выполнить проверку очереди. Повторим через 10 секунд.')
             await asyncio.sleep(10)
@@ -540,6 +590,7 @@ class Worker:
     async def watch_loop(self):
         while self.running:
             try:
+                if not self.active:await asyncio.sleep(1);continue
                 await self.notify()
                 await self.handoff.cleanup_links(self)
                 await self.monitor.check_delays()
@@ -569,8 +620,11 @@ class Worker:
             if self.c.get('bot_username') and (me.username or '').lower()!=self.c['bot_username'].lstrip('@').lower():raise UserError('Этот токен относится к другому боту. Нужен @perezakazi_bot.')
             if not me.bot:raise UserError('Нужен отдельный бот, а не личный аккаунт Telegram.')
             self.log('Бот подключён: @'+str(me.username))
+            if self.runtime:
+                self.runtime.raw_client=self.client;self.client=GuardedClient(self.runtime,self.client)
+                self.tasks=[asyncio.create_task(self.runtime.heartbeat()),asyncio.create_task(self.runtime.drain())]
             await self.client.catch_up()
-            self.tasks=[asyncio.create_task(self.vpn.run()),asyncio.create_task(self.download_loop()),asyncio.create_task(self.schedule_loop()),asyncio.create_task(self.schedule_loop('dtf')),asyncio.create_task(self.schedule_loop('workshop')),asyncio.create_task(self.schedule_loop('photo30')),asyncio.create_task(self.schedule_loop('masterphoto')),asyncio.create_task(self.local_delivery.status_loop()),asyncio.create_task(self.features.broadcast_loop(self)),asyncio.create_task(self.watch_loop())]
+            self.tasks +=[asyncio.create_task(self.vpn.run()),asyncio.create_task(self.download_loop()),asyncio.create_task(self.schedule_loop()),asyncio.create_task(self.schedule_loop('dtf')),asyncio.create_task(self.schedule_loop('workshop')),asyncio.create_task(self.schedule_loop('photo30')),asyncio.create_task(self.schedule_loop('masterphoto')),asyncio.create_task(self.local_delivery.status_loop()),asyncio.create_task(self.features.broadcast_loop(self)),asyncio.create_task(self.watch_loop())]
             await self.client.run_until_disconnected()
         finally:
             self.running=False

@@ -75,11 +75,16 @@ class DiskHTTPError(UserError):
     def __init__(self,status,message):super().__init__(message);self.status=status
 
 class UploadReader:
+    # HTTP accepts an iterable with Content-Length. Yield large blocks instead of
+    # the standard library's 8 KiB file reads; keep memory bounded at 1 MiB.
     def __init__(self,file,total,progress):self.file=file;self.total=total;self.progress=progress;self.done=0
-    def read(self,size=-1):
-        data=self.file.read(size);self.done+=len(data)
-        if self.progress:self.progress(self.done,self.total)
-        return data
+    def __iter__(self):
+        while True:
+            data=self.file.read(1024*1024)
+            if not data:break
+            yield data
+            self.done+=len(data)
+            if self.progress:self.progress(self.done,self.total)
 
 class Disk:
     def __init__(self,token):self.token=token
@@ -111,11 +116,18 @@ class Disk:
 
     def upload(self,filename,remote,progress=None):
         filename=Path(filename)
+        with filename.open('rb') as f:checksum=hashlib.file_digest(f,'md5').hexdigest()
+        self.last_verified=None
+        try:existing=self.request('GET','/resources',path=remote,fields='size,md5')
+        except RemoteMissing:existing={}
+        if existing.get('size')==filename.stat().st_size and existing.get('md5')==checksum:
+            self.last_verified={'size':filename.stat().st_size,'md5':checksum}
+            self.request('PUT','/resources/publish',path=remote);return self.public_link(remote)
         if self.check()<filename.stat().st_size:raise UserError('На Яндекс Диске недостаточно места. Освободите место и повторите.')
         self.request('PUT','/resources',path='disk:/Cloudshop-Print')
         if '/' in remote.removeprefix('disk:/Cloudshop-Print/'):
             self.request('PUT','/resources',path=remote.rsplit('/',1)[0])
-        upload=self.request('GET','/resources/upload',path=remote,overwrite='false')
+        upload=self.request('GET','/resources/upload',path=remote,overwrite='true')
         href=upload.get('href','')
         parsed=urllib.parse.urlparse(href)
         if parsed.scheme!='https' or not parsed.hostname or not (parsed.hostname.endswith('.yandex.net') or parsed.hostname.endswith('.yandex.ru')):
@@ -131,6 +143,7 @@ class Disk:
         with filename.open('rb') as f:checksum=hashlib.file_digest(f,'md5').hexdigest()
         if metadata.get('size')!=filename.stat().st_size or metadata.get('md5')!=checksum:
             raise UserError('Архив на Диске не прошёл проверку целостности.')
+        self.last_verified={'size':filename.stat().st_size,'md5':checksum}
         self.request('PUT','/resources/publish',path=remote)
         return self.public_link(remote)
 

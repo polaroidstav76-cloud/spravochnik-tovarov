@@ -20,13 +20,19 @@ class ProgressCards:
             if key in self.cards:await self.cards[key].edit(text,buttons=buttons,parse_mode=None)
             else:self.cards[key]=await self.w.client.send_message(chat,text,buttons=buttons,parse_mode=None)
         except Exception:pass
-    def thread_callback(self,key,chat,title,stage):
-        last=[0.]
+    def thread_callback(self,key,chat,title,stage,bytes_progress=False):
+        last=[0.];started=time.monotonic()
         def update(done,total):
+            if not self.w.active:raise __import__('core').UserError('Работа передана другому компьютеру. Загрузка остановлена.')
             now=time.monotonic()
             if now-last[0]<3:return
             last[0]=now
+            detail=stage
+            elapsed=now-started
+            if bytes_progress and elapsed>0 and done>0:
+                rate=done/elapsed;remaining=max(0,total-done)/rate
+                detail+=f'\n{done/1048576:.1f} из {total/1048576:.1f} МБ · {rate/1048576:.2f} МБ/с · осталось ~{remaining/60:.1f} мин.'
             loop=self.w.loop
             if loop and not loop.is_closed():
-                asyncio.run_coroutine_threadsafe(self.update(key,chat,title,stage,done,total),loop)
+                asyncio.run_coroutine_threadsafe(self.update(key,chat,title,detail,done,total),loop)
         return update

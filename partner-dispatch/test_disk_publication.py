@@ -42,7 +42,9 @@ class DiskPublication(unittest.TestCase):
    calls.append((method,endpoint,params))
    if endpoint=='':return {'total_space':1000,'used_space':0}
    if endpoint=='/resources/upload':return {'href':'https://upload.disk.yandex.net/test'}
-   if params.get('fields')=='size,md5':return {'size':len(data),'md5':md5}
+   if params.get('fields')=='size,md5':
+    if sum(c[2].get('fields')=='size,md5' for c in calls)==1:raise RemoteMissing('not uploaded')
+    return {'size':len(data),'md5':md5}
    if params.get('fields')=='public_url':return reads.pop(0)
    return {}
   disk.request=request

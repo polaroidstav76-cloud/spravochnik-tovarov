@@ -51,6 +51,7 @@ class LocalDelivery:
         w=self.worker
         while w.running:
             try:
+                if not w.active:await asyncio.sleep(1);continue
                 if w.c.get('bridge_token'):
                     with self.q.lock:ids=[r[0] for r in self.q.db.execute("select id from batches where direction='photo30' and state='awaiting_download' order by created limit 100")]
                     if ids:

@@ -139,11 +139,17 @@ class Masterphoto:
    msg=await asyncio.to_thread(self.email,b,self.q.batch_files(bid));smtp=await asyncio.to_thread(smtp_connect,self.w.c)
    try:
     if not self.q.transition(bid,'packing','ready'):return
-    if not self.q.accept_smtp(bid):return
+    if not await self.w.begin_smtp(bid):return
     try:await asyncio.to_thread(smtp.send_message,msg)
-    except (smtplib.SMTPRecipientsRefused,smtplib.SMTPSenderRefused,smtplib.SMTPDataError):self.q.transition(bid,'submitting','collecting',error='Почта отказала в отправке.');self.q.set_setting('retry_at:'+bid,time.time()+60)
-    except Exception:self.q.transition(bid,'submitting','uncertain',error='Проверьте почту перед повтором: сервер не подтвердил отправку.')
-    else:self.q.transition(bid,'submitting','sent',error=None)
+    except (smtplib.SMTPRecipientsRefused,smtplib.SMTPSenderRefused,smtplib.SMTPDataError):
+     if not await self.w.end_smtp(bid,'not_sent'):return
+     self.q.transition(bid,'submitting','collecting',error='Почта отказала в отправке.');self.q.set_setting('retry_at:'+bid,time.time()+60)
+    except Exception:
+     await self.w.end_smtp(bid,'uncertain')
+     self.q.transition(bid,'submitting','uncertain',error='Проверьте почту перед повтором: сервер не подтвердил отправку.')
+    else:
+     if not await self.w.end_smtp(bid,'sent'):return
+     self.q.transition(bid,'submitting','sent',error=None)
    finally:smtp.close()
   except Exception as e:
    state=self.q.batch(bid)['state']
