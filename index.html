@@ -6360,7 +6360,7 @@ function grColWidths(sheet,from,to,cols,hdrs,map,skip){
 }
 function grDate(n){const d=Formula.serialDate(n);return String(d.getUTCDate()).padStart(2,'0')+'.'+String(d.getUTCMonth()+1).padStart(2,'0')+'.'+d.getUTCFullYear()}
 function grIsDateCell(sheet,col,cell){const st=cell.s!=null?sheet.data.styles[cell.s]:null;return (st&&st.d&&typeof cell.v==='number')||(col==='A'&&grDaily(sheet)&&Formula.isSerial(cell.v))}
-function grDaily(sheet){return /выручка\s*$/i.test(sheet.title)}
+function grDaily(sheet){return sheet.data?.report_kind==='daily'||/выручка\s*$/i.test(sheet.title)}
 function grShow(sheet,col,cell){
   const v=cell.v;if(v==null)return '';
   if(typeof v==='number'){if(grIsDateCell(sheet,col,cell))return grDate(v);return Number.isInteger(v)?v.toLocaleString('ru-RU'):v.toLocaleString('ru-RU',{maximumFractionDigits:2})}
@@ -6424,7 +6424,7 @@ function grSheet(){return gr.staff?gr.staff.sheet:gr.sheets[gr.cur]}
 function grCan(a){
   const x=grSplit(a);if(!x)return false;
   if(gr.staff){const st=gr.staff;if(x.r===st.row)return (st.cols||[]).includes(x.c);return (st.past||[]).includes(x.r)&&(st.past_cols||[]).includes(x.c)}
-  return isAdmin&&!!gr.sheets[gr.cur]
+  return isAdmin&&!!gr.sheets[gr.cur]&&!grCell(gr.sheets[gr.cur],a)?.finance_locked
 }
 // Обновить одну клетку на экране после изменения.
 function grPaint(a){
@@ -6499,6 +6499,7 @@ function grShowStaff(v){
 async function grLoadAdmin(){
   gr.staff=null;gr.shiftId=null;
   $('grTitle').textContent=gr.priceView?'Закупка — цены товаров':'Общий отчет';$('grBody').innerHTML='<p class="status">Загружаю листы…</p>';$('grTabs').innerHTML='';grDrawTools();open('bigReportModal');
+  if(!gr.priceView){const sync=await db.rpc('report_sync_annual',{p_year:new Date().getFullYear()});if(sync.error){$('grBody').innerHTML=`<p class="status">Не удалось обновить годовые итоги: ${esc(sync.error.message)}</p>`;return}}
   const r=await db.from('report_sheets').select('id,sort_order,title,branch_id,data,months,staff_visible,updated_at').order('sort_order').order('id');
   if(r.error){$('grBody').innerHTML=`<p class="status">Ошибка: ${esc(r.error.message)}</p>`;return}
   gr.sheets=r.data||[];gr.sel=null;gr.month=null;
@@ -6514,10 +6515,12 @@ function grDrawTools(){
   const vis=$('grStaffVis');if(vis)vis.onchange=async()=>{const on=vis.checked;const r=await db.from('report_sheets').update({staff_visible:on}).eq('id',cs.id);if(r.error){vis.checked=!on;alert('Не сохранилось: '+r.error.message);return}cs.staff_visible=on;v5Toast(on?'Теперь этот лист видят все сотрудники.':'Этот лист снова видит только администратор.')};
 }
 function grDrawTabs(){
-  const visible=s=>gr.priceView?grIsPurchaseSheet(s):!grIsPurchaseSheet(s);
+  const archived=s=>!!s.data?.archived;
+  const visible=s=>gr.priceView?grIsPurchaseSheet(s):!grIsPurchaseSheet(s)&&archived(s)===!!gr.archiveMode;
   if(!visible(gr.sheets[gr.cur]||{}))gr.cur=gr.sheets.findIndex(visible);
-  $('grTabs').innerHTML=gr.sheets.map((s,i)=>`<button type="button" class="calc-tab" role="tab" data-gr="${i}" aria-selected="${i===gr.cur}">${esc(s.title)}</button>`).filter((_,i)=>visible(gr.sheets[i])).join('');
+  $('grTabs').innerHTML=gr.sheets.map((s,i)=>`<button type="button" class="calc-tab" role="tab" data-gr="${i}" aria-selected="${i===gr.cur}">${esc(s.title)}</button>`).filter((_,i)=>visible(gr.sheets[i])).join('')+(!gr.priceView&&gr.sheets.some(archived)?`<button type="button" class="calc-tab" id="grArchive" aria-selected="${!!gr.archiveMode}">${gr.archiveMode?'← Действующие листы':'Архивные'}</button>`:'');
   $('grTabs').querySelectorAll('[data-gr]').forEach(b=>b.onclick=()=>{grCloseEd(true);gr.cur=Number(b.dataset.gr);gr.sel=null;gr.month=null;grDrawTabs();grDrawSheet();grDrawTools()});
+  if($('grArchive'))$('grArchive').onclick=()=>{grCloseEd(true);gr.archiveMode=!gr.archiveMode;gr.sel=null;gr.month=null;grDrawTabs();grDrawSheet();grDrawTools()};
 }
 function grCurrentMonthKey(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
 function grTodaySerial(){const d=new Date();return Math.round((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(1899,11,30))/864e5)}
@@ -6531,7 +6534,7 @@ function grDrawSheet(){
   const from=m?m.from:1,to=m?m.to:(s.data.nrows||1);
   let today=null;if(m){const ts=grTodaySerial();for(let r=from;r<=to;r++){if(s.data.rows[String(r)]?.A?.v===ts){today=r;break}}}
   const mSel=months.length?`<select id="grMonth" aria-label="Месяц">${months.map(x=>`<option value="${x.m}"${x.m===gr.month?' selected':''}>${esc(grMonthLabel(x.m))}</option>`).join('')}<option value="*"${gr.month==='*'?' selected':''}>Весь лист</option></select>`:'';
-  $('grBody').innerHTML=`<div class="gr-head">${mSel}<span class="gr-note">Нажмите на клетку и печатайте. Enter или Tab — сохранить и дальше, стрелки — по клеткам, Esc — отмена. Формулы начинаются с «=», например =SUM(D2:D31).</span></div>
+  $('grBody').innerHTML=`${s.data.finance_note?`<div class="gr-hint">${esc(s.data.finance_note)} Автоматические поля обновляются при открытии и каждые 30 секунд.</div>`:''}<div class="gr-head">${mSel}<span class="gr-note">Нажмите на клетку и печатайте. Enter или Tab — сохранить и дальше, стрелки — по клеткам, Esc — отмена. Формулы начинаются с «=», например =SUM(D2:D31).</span></div>
   <div class="gr-bar"><b id="grAddr">—</b><span id="grFx" class="gr-fx"></span><span id="grMsg" class="gr-msg"></span></div>
   <div class="gr-wrap" id="grWrap" tabindex="0">${grTableHTML(s,from,to,()=>true,today)}</div>`;
   gr.view={from,to};
