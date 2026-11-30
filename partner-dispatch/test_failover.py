@@ -22,6 +22,8 @@ class FailoverTests(unittest.TestCase):
    backup=self.worker(b);backup.q.set_setting('background_autostart','no');backup.runtime.adopt(state,[])
    self.assertEqual(backup.q.setting('direction:7'),'dtf');self.assertEqual(backup.q.setting('background_autostart'),'no');self.assertEqual(backup.c['disk_token'],'disk-secret')
    self.assertFalse(backup.runtime.active)
+   backup.q.set_setting('cluster_local:pending_config','{"config":{"recipient":"new@example.test"},"settings":{"automatic":"0"}}')
+   backup.runtime.adopt(state,[]);self.assertEqual(backup.c['recipient'],'new@example.test');self.assertEqual(backup.q.setting('automatic'),'0')
  def test_guard_does_not_send_without_confirmed_lease(self):
   with self.temp() as a:
    r=self.worker(a).runtime;client=SimpleNamespace(send_message=AsyncMock(),send_file=AsyncMock());guard=GuardedClient(r,client)

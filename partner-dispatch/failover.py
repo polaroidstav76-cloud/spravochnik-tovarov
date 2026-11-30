@@ -77,6 +77,9 @@ class Failover:
     except Exception:self.q.db.rollback();raise
     finally:self.q.db.execute('pragma foreign_keys=ON')
    self.w.c.update({k:v for k,v in state.get('config',{}).items() if k in SHARED})
+   pending=json.loads(self.q.setting('cluster_local:pending_config','{}'))
+   self.w.c.update({k:v for k,v in pending.get('config',{}).items() if k in SHARED})
+   for key,value in pending.get('settings',{}).items():self.q.set_setting(key,value)
    self.q.set_setting('cluster_local:shared',json.dumps({k:self.w.c.get(k,'') for k in SHARED}))
   with self.q.lock,self.q.db:
    self.q.db.execute("update batches set state='collecting' where state in ('packing','uploading','ready')")
@@ -101,6 +104,7 @@ class Failover:
  async def flush(self,done=None):
   async with self.lock:
    self.check();result=await self.call('checkpoint',{'epoch':self.epoch,'revision':self.revision,'snapshot':self.snapshot(done),'done':done});self.revision=result['revision']
+   self.q.set_setting('cluster_local:pending_config','{}')
  async def pulse(self):
   async with self.lock:
    started=time.monotonic();result=await self.call('pulse',{'bot_id':int(self.w.c['bot_token'].split(':')[0]),'protocol':'1','idle':self.idle(),'want_state':not self.active})

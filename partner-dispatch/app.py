@@ -25,7 +25,7 @@ from services import Settings,Disk,smtp_connect,check_dedicated_bot,protect
 from bridge_client import BridgeClient
 from handoff import Handoff
 from worker import Worker
-from failover import RuntimeClient
+from failover import RuntimeClient,SHARED
 from wizard import Wizard
 
 BASE=Path(__file__).resolve().parent
@@ -245,7 +245,7 @@ class App:
         threading.Thread(target=run,daemon=True).start()
 
     def queue_active(self):
-        if self.worker and self.worker.runtime and not self.worker.active:
+        if self.c.get('runtime_token') and (not self.worker or not self.worker.running or not self.worker.active):
             messagebox.showinfo('Запасной компьютер','Изменяйте очередь на активном компьютере или в Telegram-боте. Этот ПК сейчас ожидает.');return False
         return True
 
@@ -276,6 +276,7 @@ class App:
         if self.thread and self.thread.is_alive():messagebox.showinfo('Настройки','Сначала остановите обработчик.');return False
         try:
             updated=self.config(require_all=require_all)
+            shared_changed={k:updated.get(k,'') for k in SHARED if updated.get(k,'')!=self.c.get(k,'')}
             changed=any(self.c.get(k,'')!=updated.get(k,'') for k,_,_ in FIELDS if k!='disk_client_id')
             dtf_changed=self.c.get('dtf_recipient','')!=updated.get('dtf_recipient','') or any(self.c.get(k,'')!=updated.get(k,'') for k in ('api_id','api_hash','bot_token','disk_token','sender','smtp_password'))
             workshop_changed=self.c.get('workshop_recipient','')!=updated.get('workshop_recipient','') or any(self.c.get(k,'')!=updated.get(k,'') for k in ('disk_token','sender','smtp_password'))
@@ -292,6 +293,10 @@ class App:
                 self.q.set_setting('dtf_automatic','0');self.q.set_setting('dtf_first_test_confirmed','0');self.dtf_auto.set(False)
             if workshop_changed:
                 self.q.set_setting('workshop_generation',int(self.q.setting('workshop_generation','0'))+1);self.q.set_setting('workshop_first_test_confirmed','0')
+            if self.c.get('runtime_token') and (shared_changed or changed or dtf_changed or workshop_changed):
+                pending=json.loads(self.q.setting('cluster_local:pending_config','{}'));pending.setdefault('config',{}).update(shared_changed)
+                pending['settings']={k:self.q.setting(k,'0') for k in ('generation','dtf_generation','workshop_generation','first_test_confirmed','automatic','dtf_first_test_confirmed','dtf_automatic','workshop_first_test_confirmed')}
+                self.q.set_setting('cluster_local:pending_config',json.dumps(pending))
         except UserError as e:messagebox.showerror('Настройки',str(e));return False
         self.log('Настройки сохранены на этом компьютере.');return True
 
@@ -358,6 +363,7 @@ class App:
         self.log('Расписание ДТФ сохранено: '+value+' МСК.');return True
 
     def set_dtf_auto(self):
+        if not self.queue_active():return False
         if self.dtf_auto.get():
             if not self.save_dtf_schedule() or not self.c.get('dtf_recipient') or self.q.setting('dtf_first_test_confirmed','0')!='1':
                 self.dtf_auto.set(False);messagebox.showinfo('ДТФ','Сначала сохраните получателя ДТФ, отправьте тест и подтвердите тестовое письмо ДТФ.');return
@@ -375,6 +381,7 @@ class App:
         except UserError as e:messagebox.showinfo('ДТФ',str(e))
 
     def confirm_dtf_test(self):
+        if not self.queue_active():return False
         with self.q.lock:
             test=self.q.db.execute("select 1 from batches where direction='dtf' and state='sent' and test_mode=1 and generation=? limit 1",(int(self.q.setting('dtf_generation','0')),)).fetchone()
         if not test:messagebox.showinfo('ДТФ','Сначала отправьте тестовый холст на свою почту.');return
@@ -400,6 +407,7 @@ class App:
         threading.Thread(target=work,daemon=True).start()
 
     def confirm_workshop_test(self):
+        if not self.queue_active():return False
         with self.q.lock:
             test=self.q.db.execute("select 1 from batches where direction='workshop' and state='sent' and test_mode=1 and generation=? limit 1",(int(self.q.setting('workshop_generation','0')),)).fetchone()
         if not test:messagebox.showinfo('Мастерская','Сначала отправьте файл в мастерскую через бота и проверьте тестовую почту.');return
@@ -407,6 +415,7 @@ class App:
             self.q.set_setting('workshop_first_test_confirmed','1');self.log('Тест мастерской подтверждён.')
 
     def set_auto(self):
+        if not self.queue_active():return False
         if self.auto.get() and not self.save_schedule():
             self.auto.set(False);return
         if self.auto.get() and not self.q.setting('owner'):
@@ -528,6 +537,7 @@ class App:
         messagebox.showinfo('Тестовый файл','В открывшейся папке выделите ТЕСТ_НЕ_ПЕЧАТАТЬ_1х1см.tif и отправьте его в @perezakazi_bot как файл, без сжатия.')
 
     def confirm_test(self):
+        if not self.queue_active():return False
         with self.q.lock:
             test=self.q.db.execute("select id from batches where direction='wideformat' and state='sent' and test_mode=1 and generation=? order by created desc limit 1",(int(self.q.setting('generation','0')),)).fetchone()
         if not test:
@@ -552,6 +562,7 @@ class App:
         if name:Path(name).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');self.log('Отчёт сохранён: без токенов, адресов, кодов сотрудников и названий файлов.')
 
     def save_alerts(self):
+        if not self.queue_active():return False
         try:
             value=float(self.space_threshold.get().replace(',','.'))
             if not 0<value<=100000:raise ValueError()
@@ -591,6 +602,13 @@ class App:
             try:text=self.messages.get_nowait()
             except threadqueue.Empty:break
             self.logs.configure(state='normal');self.logs.insert('end',datetime.now().strftime('%H:%M:%S')+' '+text+'\n');self.logs.see('end');self.logs.configure(state='disabled')
+        if self.worker and self.worker.running:
+            for key in SHARED:
+                value=self.worker.c.get(key,'')
+                if value==self.c.get(key,''):continue
+                self.c[key]=value
+                if key in self.entries:self.entries[key].delete(0,'end');self.entries[key].insert(0,value)
+                elif key in ('dtf_recipient','workshop_recipient','masterphoto_recipient'):getattr(self,key).set(value)
         self.runtime_status.configure(text=self.q.setting('cluster_local:status','Резервирование '+('подключено — '+self.c.get('runtime_role','') if self.c.get('runtime_token') else 'не подключено')))
         instant_rows=self.q.waiting('workshop')+self.q.waiting('photo30')+self.q.waiting('masterphoto')
         previous=set(self.instant_table.get_children())
