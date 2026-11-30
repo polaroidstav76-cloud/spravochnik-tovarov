@@ -130,7 +130,7 @@ class DtfReview:
    await self.w.reply(event,'✏️ Автоматическая отправка этого заказа остановлена. Откройте PSD/PSB в Photoshop, исправьте слои и отправьте готовый PNG сюда документом. После проверки он сразу уйдёт партнёру.\nХолст: ширина 56 см, длина не меньше 50 см, 300 dpi, прозрачный фон. Сам файл отправится без новой раскладки.',[[Button.inline('Вернуть текущий макет',f'dtf:{bid}:{revision}:resume'.encode())]])
   if action=='resume':await self.show(bid)
  async def handle_document(self,event):
-  if self.w.direction(event.sender_id)!='dtf':return False
+  if self.w.message_direction(event)!='dtf':return False
   with self.q.lock:
    intent=self.q.db.execute('select * from dtf_replacement_messages where chat=? and message=?',(event.chat_id,event.id)).fetchone()
   current=self.editing_for(event.sender_id)

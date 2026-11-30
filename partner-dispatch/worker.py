@@ -20,6 +20,7 @@ from vpn_reminder import VpnReminder
 from dtf_review import DtfReview
 from masterphoto import Masterphoto,INSTRUCTIONS
 from retry_policy import RetryPolicy
+from message_routing import MessageRouting
 import mail_templates
 from services import Disk, email_for, smtp_connect, check_dedicated_bot
 
@@ -28,7 +29,7 @@ class Worker:
     def __init__(self,queue,config,log):
         self.q=queue;self.c=config;self.log=log
         self.client=None;self.running=True;self.loop=None
-        self.cached={};self.retry_at={};self.tasks=[];self.monitor=Monitoring(queue);self.handoff=Handoff(queue);self.features=BotFeatures(queue);self.local_delivery=LocalDelivery(self);self.cards=ProgressCards(self);self.vpn=VpnReminder(self);self.dtf_review=DtfReview(self);self.masterphoto=Masterphoto(self);self.retries=RetryPolicy(self);self.q.set_setting('runtime_version','0.15')
+        self.cached={};self.retry_at={};self.tasks=[];self.monitor=Monitoring(queue);self.handoff=Handoff(queue);self.features=BotFeatures(queue);self.local_delivery=LocalDelivery(self);self.cards=ProgressCards(self);self.vpn=VpnReminder(self);self.dtf_review=DtfReview(self);self.masterphoto=Masterphoto(self);self.retries=RetryPolicy(self);self.routing=MessageRouting(self.q);self.q.set_setting('runtime_version','0.16')
         with self.q.lock:
             rejected=[r[0] for r in self.q.db.execute("select id from files where state='cancelled' and error is not null")]
         for file_id in rejected:self.q.discard_rejected(file_id)
@@ -44,8 +45,11 @@ class Worker:
         value=self.q.setting('direction:'+str(uid))
         return value if value in DIRECTIONS and DIRECTIONS[value]['enabled'] else None
 
-    def choose(self,uid,direction):
-        self.q.set_setting('direction:'+str(uid),direction or '')
+    def choose(self,uid,direction,event=None):
+        self.routing.choose(uid,direction,event)
+
+    def message_direction(self,event):
+        return getattr(event,'_dispatch_direction',self.direction(event.sender_id))
 
     async def reply(self,event,text,buttons=None):
         from telethon import Button
@@ -69,13 +73,21 @@ class Worker:
 
     async def on_message(self,event):
         if not event.is_private:return
-        if self.direction(getattr(event,'sender_id',None))=='masterphoto' and getattr(getattr(event,'message',None),'grouped_id',None):return
+        if getattr(event,'document',None) and self.q.user(event.sender_id):
+            event._dispatch_direction=self.routing.resolve(event,self.direction(event.sender_id))
+        if getattr(event,'_dispatch_direction',None)=='masterphoto' and getattr(getattr(event,'message',None),'grouped_id',None):return
         message_id=getattr(event,'id',None)
         if message_id is not None and not self.q.accept_event('message',str(event.chat_id)+':'+str(message_id)):return
+        if getattr(event,'_route_prompt',None):
+            await self.routing.prompt(self,event);return
         await self._on_message(event)
 
     async def on_album(self,event):
-        if not event.is_private or not self.q.user(event.sender_id) or self.direction(event.sender_id)!='masterphoto':return
+        if not event.is_private or not self.q.user(event.sender_id):return
+        first=min(event.messages,key=lambda m:m.id)
+        from types import SimpleNamespace
+        route=SimpleNamespace(chat_id=event.chat_id,id=first.id,sender_id=event.sender_id,message=first)
+        if self.routing.resolve(route,self.direction(event.sender_id))!='masterphoto':return
         if not self.q.accept_event('album',str(event.chat_id)+':'+str(event.grouped_id)):return
         try:await self.masterphoto.album(event)
         except UserError as e:await self.reply(event,str(e))
@@ -99,7 +111,7 @@ class Worker:
                 await event.respond('Владельцем уже назначен другой Telegram-аккаунт. Доступы и код не изменены.',parse_mode=None);return
             self.q.set_setting('owner_last_result','connected')
             self.q.set_setting('owner',uid);self.q.join(uid,'Основной филиал')
-            self.choose(uid,None)
+            self.choose(uid,None,event)
             await self.reply(event,'Владелец подключён. Выберите направление печати.');return
         if text.startswith('/responsible '):
             code=text.split(maxsplit=1)[1].strip()
@@ -108,35 +120,46 @@ class Worker:
             if not expected or not branch or not hmac.compare_digest(code.encode(),expected.encode()):
                 await event.respond('Неверный код ответственного филиала или филиал не настроен в программе.',parse_mode=None);return
             self.q.join(uid,branch);self.q.set_setting('alert_role:'+str(uid),branch)
-            self.choose(uid,None)
+            self.choose(uid,None,event)
             await self.reply(event,'Ответственный филиал подключён. Вам будут приходить уведомления о сбоях и нехватке места.');return
         if text.startswith('/join '):
             parts=text.split(maxsplit=2)
             if len(parts)!=3 or not hmac.compare_digest(parts[1].encode(),self.c['join_code'].encode()):
                 await event.respond('Неверный код подключения. Обратитесь к руководителю.',parse_mode=None);return
-            self.q.join(uid,parts[2]);self.q.set_setting('alert_role:'+str(uid),'');self.choose(uid,None)
+            self.q.join(uid,parts[2]);self.q.set_setting('alert_role:'+str(uid),'');self.choose(uid,None,event)
             await self.reply(event,'Филиал подключён. Выберите направление печати.');return
         if not self.q.user(uid):
             await event.respond('Этот бот принимает файлы только от подключённых сотрудников. Получите код подключения у руководителя.',parse_mode=None);return
         try:
+            if text=='/find' or text.startswith('/find '):
+                if self.q.setting('owner')!=str(uid):raise UserError('Поиск по всем направлениям доступен только владельцу.')
+                term=text.partition(' ')[2].strip()
+                def key(value):return ''.join(str(value).casefold().replace('×','х').replace('x','х').split())
+                with self.q.lock:
+                    rows=[dict(r) for r in self.q.db.execute('select f.name,f.direction,f.state,f.error,b.state batch_state,b.error batch_error from files f left join batches b on b.id=f.batch order by f.id desc limit 5000')]
+                rows=[r for r in rows if key(term) in key(r['name'])][:40]
+                if not rows:await self.reply(event,'В этой копии программы файл не найден. Файлы могли быть отклонены или приняты на другом компьютере.');return
+                labels={'queued':'ожидает загрузки','downloading':'загружается','ready':'сохранён','failed':'ошибка загрузки','sent':'отправлен','collecting':'ожидает отправки','packing':'подготовка заказа','uploading':'загрузка на Диск','review':'предпросмотр','editing':'исправляется','cancelled':'удалён','uncertain':'результат письма нужно проверить'}
+                for page in chunks([r['name']+' — '+DIRECTIONS.get(r['direction'],{}).get('label',r['direction'])+' — '+labels.get(r['batch_state'] or r['state'],r['batch_state'] or r['state'])+('\nПричина: '+(r['error'] or r['batch_error']) if r['error'] or r['batch_error'] else '') for r in rows]):await self.reply(event,page)
+                return
             if await mail_templates.handle(self,event,(event.raw_text or '').strip()):return
             if text in ('Инструкция по отправке файлов','/help'):
                 await self.reply(event,INSTRUCTIONS);return
-            if event.document and self.direction(uid)=='dtf' and await self.dtf_review.handle_document(event):return
+            if event.document and self.message_direction(event)=='dtf' and await self.dtf_review.handle_document(event):return
             if text==MANUAL_MENU or text=='/manual':
                 await self.reply(event,'Ручная отправка отключена. Используйте «Отправить сейчас».');return
             if text in ('/start','/menu',BACK,'Главное меню'):
-                self.choose(uid,None)
-                await self.reply(event,'Выберите направление печати. Программа 0.15.');return
+                self.choose(uid,None,event)
+                await self.reply(event,'Выберите направление печати. Программа 0.16.');await self.routing.show_pending(self,event);return
             chosen=next((key for key,value in DIRECTIONS.items() if text==value['label']),None)
             if chosen:
                 if chosen=='masterphoto':
-                    self.choose(uid,chosen);await self.masterphoto.prompt(event);return
-                self.choose(uid,chosen if DIRECTIONS[chosen]['enabled'] else None)
+                    self.choose(uid,chosen,event);await self.masterphoto.prompt(event);return
+                self.choose(uid,chosen if DIRECTIONS[chosen]['enabled'] else None,event)
                 if not DIRECTIONS[chosen]['enabled']:
                     await self.reply(event,'ДТФ-печать пока не настроена. Файлы в это направление пока не принимаются. Выберите широкоформатную печать.');return
                 await self.reply(event,'Направление: '+DIRECTIONS[chosen]['label']+'.\nОтправьте макет документом, без сжатия, или выберите действие.');return
-            direction=self.direction(uid)
+            direction=self.message_direction(event)
             if not direction:
                 await self.reply(event,'Сначала выберите направление печати. Файл пока не принят.');return
             if direction=='masterphoto' and await self.masterphoto.handle(event,text):return
@@ -227,6 +250,8 @@ class Worker:
             await event.answer('Нет доступа.',alert=True);return
         try:
             data=event.data.decode()
+            if data.startswith('route:'):
+                await self.routing.callback(self,event);return
             if data.startswith('letter:'):
                 await mail_templates.callback(self,event);return
             if data.startswith('retry:'):
