@@ -127,8 +127,11 @@ class Failover:
     await self.pulse()
     if self.active:await self.flush()
    except asyncio.CancelledError:raise
-   except Exception:
-    self.deadline=0;self.adopted=False;self.q.set_setting('cluster_local:status','Нет связи с общим журналом. Отправка остановлена.')
+   except Exception as error:
+    self.deadline=0;self.adopted=False
+    status=str(error) if isinstance(error,UserError) else 'Нет связи с общим журналом. Отправка остановлена.'
+    if status!=self.last_status:self.w.log(status);self.last_status=status
+    self.q.set_setting('cluster_local:status',status)
    await asyncio.sleep(5)
  async def ingest(self,kind,event):
   if not event.is_private:return
