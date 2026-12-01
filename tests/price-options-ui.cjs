@@ -18,3 +18,13 @@ c.salesCatalog[0].price_options=[manual];c.setCatalogPriceOptions(c.salesCatalog
 c.salePriceOptionPick(0,'manual');assert(c.salePhotoCountHtml(0,c.salesCatalog[0]).includes('Количество фото'));c.salePhotoCountPick(0,'8');assert.equal(c.saleDraft[0].unitPrice,200);assert.equal(c.saleDraft[0].photoCount,8);assert.equal(c.catalogDisplayPrice(c.salesCatalog[0]),'от 150');console.log('PASS collage boundaries, invalid counts, count input, tariff persistence and minimum price');
 
 assert(c.salePriceOptionHtml(0,c.salesCatalog[0]).includes('sale-photo-count'));assert(src.includes('if(missingPhotoCount)'));console.log('PASS photo count input attached to sale selector and checkout requires count');
+
+// Exercise the real total updater, including nested photo fields and multiple sale rows.
+c.window=c;c.saleGrossTotal=()=>c.saleDraft.reduce((n,p)=>n+p.quantity*p.unitPrice,0);c.salePointsUsed=()=>0;c.updateCashChange=()=>{};
+for(const id of ['saleDiscountPercent','saleGrossTotal','salePointsMax','saleLoyaltyDiscount','saleTotal','openSplitPaymentBtn','salePayment']){const el=document.createElement('input');el.id=id;document.body.append(el)}
+c.saleDraft=[{catalogId:1,quantity:2,unitPrice:200,priceOptionId:'manual',photoCount:8},{catalogId:2,quantity:3,unitPrice:200}];
+const box=document.createElement('div');box.innerHTML=c.saleDraft.map((_,i)=>c.saleRowHtml(i)).join('');document.body.append(box);
+const start=src.indexOf('window.updateSaleTotal=',src.indexOf('function saleRepriceVariants('));vm.runInContext(src.slice(start,src.indexOf('function updateCashChange(){',start)),c);
+const photo=box.querySelector('.sale-photo-count');
+for(const value of ['3','31','', '1','10','11','20','21','30']){photo.value=value;c.salePhotoCountPick(0,value,photo);assert.equal(photo.value,value,'Recalculating totals must preserve visible typed digits');assert.equal(c.saleDraft[0].photoCount,value===''?null:Number(value));const totals=box.querySelectorAll('.sales-item-row > .field:nth-child(4) > input');assert.equal(totals.length,2);assert.equal(totals[0].value,String(2*c.saleOptionPrice(manual,value)));assert.equal(totals[1].value,'600');}
+console.log('PASS real total updater preserves photo typing, empty input, correct band prices and totals of multiple rows');
