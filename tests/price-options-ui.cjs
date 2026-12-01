@@ -16,3 +16,5 @@ for(const [n,price] of [[1,150],[5,150],[6,200],[10,200],[11,350],[20,350],[21,5
 for(const n of [null,0,-1,1.5,1000001])assert.equal(c.saleOptionPrice(manual,n),0);
 c.salesCatalog[0].price_options=[manual];c.setCatalogPriceOptions(c.salesCatalog[0]);assert.equal(c.readCatalogPriceOptions()[0].photo_tiers.length,5,'editing preserves photo tariffs');
 c.salePriceOptionPick(0,'manual');assert(c.salePhotoCountHtml(0,c.salesCatalog[0]).includes('Количество фото'));c.salePhotoCountPick(0,'8');assert.equal(c.saleDraft[0].unitPrice,200);assert.equal(c.saleDraft[0].photoCount,8);assert.equal(c.catalogDisplayPrice(c.salesCatalog[0]),'от 150');console.log('PASS collage boundaries, invalid counts, count input, tariff persistence and minimum price');
+
+assert(c.salePriceOptionHtml(0,c.salesCatalog[0]).includes('sale-photo-count'));assert(src.includes('if(missingPhotoCount)'));console.log('PASS photo count input attached to sale selector and checkout requires count');
