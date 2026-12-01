@@ -1,0 +1,30 @@
+begin;
+do $test$
+declare a uuid;b bigint:=-9026120101;c bigint:=-9026120101;ord bigint;sid bigint;p jsonb;failed boolean;
+begin
+ select user_id into a from public.staff_accounts where active and role='admin' limit 1;
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ insert into public.sales_branches(id,name) values(b,'__rollback_options__');
+ insert into public.sales_people(id,name) values(b,'__rollback_options__');
+ insert into public.sales_employees(id,branch_id,person_id,name) values(b,b,b,'__rollback_options__');
+ insert into public.sales_shifts(id,branch_id,employee_id) values(b,b,b);
+ insert into public.sales_shift_employees(shift_id,employee_id) values(b,b);
+ insert into public.sales_catalog(id,name,item_type,price,price_options) values(c,'Меню TEST','service',100,'[{"id":"easy","name":"Лёгкий","price":500},{"id":"hard","name":"Сложный","price":1500}]');
+ p:=commerce_private.calculate('{"kind":"percent","value":10,"retail_only":true}'::jsonb,jsonb_build_array(jsonb_build_object('catalog_id',c,'quantity',1,'price_option_id','easy'),jsonb_build_object('catalog_id',c,'quantity',1,'price_option_id','hard')));
+ if (p->>'total')::numeric<>1800 or jsonb_array_length(p->'items')<>2 then raise exception 'Promo changed option prices: %',p;end if;
+ p:=jsonb_build_array(jsonb_build_object('catalog_id',c,'quantity',2,'unit_price',500,'price_option_id','easy'));
+ ord:=public.sales_create_sale(b,b,'cash',null,p);
+ select id into sid from public.sales where branch_id=b and order_number=ord;
+ if (select total from public.sales where id=sid)<>1000 then raise exception 'Wrong sale total';end if;
+ if not exists(select 1 from public.sale_items where sale_id=sid and item_name='Меню TEST — Лёгкий' and price_option->>'id'='easy') then raise exception 'Option snapshot missing';end if;
+ failed:=false;
+ begin perform public.sales_create_sale(b,b,'cash',null,p #- '{0,price_option_id}');exception when others then failed:=sqlerrm like '%Выберите вариант%';end;
+ if not failed then raise exception 'Missing option accepted';end if;
+ ord:=public.sales_hold_pickup(b,b,p,0,null,null,null,'TEST',null);
+ if not exists(select 1 from public.pickup_orders where branch_id=b and order_number=ord and items->0->>'price_option_id'='easy' and items->0->>'name'='Меню TEST — Лёгкий') then raise exception 'Pickup option missing';end if;
+ p:=jsonb_set(p,'{0,id}',(select to_jsonb(id) from public.sale_items where sale_id=sid));
+ p:=jsonb_set(p,'{0,price_option_id}','"hard"');p:=jsonb_set(p,'{0,unit_price}','1500');
+ perform public.commerce_edit_sale(sid,b,0,p,0,0,'cash','[]',null);
+ if not exists(select 1 from public.sale_items where sale_id=sid and item_name='Меню TEST — Сложный' and unit_price=1500) then raise exception 'Edited option missing';end if;
+end $test$;
+rollback;
