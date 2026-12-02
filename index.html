@@ -5491,7 +5491,8 @@ async function stkDrawBuy(){
   const lines=()=>pending.map(q=>`${q.urgent?'СРОЧНО! ':''}${q.name} — ${q.branch_name||stkBranchName(q.branch_id)} — код: ${stkBuyCode(q)||'—'} — ${reqQty(q)}${q.comment?` (${q.comment})`:''}`);
   if($('stkBuyCopy'))$('stkBuyCopy').onclick=async()=>{const t='Закупка\n'+lines().join('\n');try{await navigator.clipboard.writeText(t);v5Toast('Список закупки скопирован.')}catch(e){prompt('Скопируйте текст:',t)}};
   if($('stkBuyPrint'))$('stkBuyPrint').onclick=()=>{const w=window.open('','_blank','width=900,height=700');if(!w){alert('Разрешите всплывающие окна для печати.');return}
-    w.document.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Закупка</title><style>body{font-family:Arial,sans-serif;margin:20px;color:#111}li{margin:6px 0}</style></head><body><h2>Закупка расходников, ${new Date().toLocaleDateString('ru-RU')}</h2><ol>${lines().map(l=>`<li>${esc(l)}</li>`).join('')}</ol></body></html>`);
+    w.document.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Закупка</title><style>body{font-family:Arial,sans-serif;margin:20px;color:#111}li{margin:6px 0}</style></head><body><h2>Закупка расходников, ${new Date().toLocaleDateString('ru-RU')}</h2><ol>${lines().map(l=>`<li>${esc(l)}</li>`).join('')}</ol><script src="announcement-read-refresh.js?v=20261202"></script>
+</body></html>`);
     w.document.close();w.focus();w.print()};
 }
 function stkBuyCode(r){const m=stkMaterials(true).find(x=>Number(x.id)===Number(r.material_id));return (m?m.purchase_code:r.code)||''}
