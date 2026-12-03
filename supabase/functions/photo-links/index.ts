@@ -32,10 +32,10 @@ async function writeText(token:string,path:string,text:string){
  let r:Response;try{r=await fetch(trustedHref(slot.href),{method:'PUT',body:new TextEncoder().encode(text),signal:AbortSignal.timeout(25000)});}catch{throw new Problem('Не удалось сохранить комментарий. Повторите завершение загрузки.',503)}
  if(!r.ok){await r.body?.cancel();throw new Problem('Не удалось сохранить комментарий. Повторите завершение загрузки.',502)}
 }
-async function operation(token:string,result:any){
+async function operation(token:string,result:any,attempts=35){
  if(!result.href||!String(result.href).includes('/operations/'))return;
  const href=trustedHref(result.href);const u=new URL(href);if(u.hostname!=='cloud-api.yandex.net')throw new Problem('Некорректный адрес операции Диска',502);
- for(let i=0;i<35;i++){
+ for(let i=0;i<attempts;i++){
   let r;try{r=await fetch(href,{headers:{Authorization:'OAuth '+token},signal:AbortSignal.timeout(10000)});}catch{throw new Problem('Диск ещё сохраняет JPG. Повторите сохранение.',503);}
   if(!r.ok)throw new Problem('Не удалось проверить сохранение JPG. Повторите.',503);
   const value=await r.json();if(value.status==='success')return;if(value.status==='failed')throw new Problem('Диск не сохранил JPG. Повторите.',502);
@@ -110,6 +110,7 @@ Deno.serve(async(req:Request)=>{
    if(action==='manifest')result.configured=!!(await rpc('secret')).token;
    return reply(result);
   }
+  if(action==='finish')return reply(await rpc('finish',data));
   const secret=await rpc('secret');if(!secret.token)throw new Problem('Фотоцентр ещё подключает хранилище. Ссылка сохранена — вернитесь к ней позже.',503);
   const token=secret.token;
   if(action==='remove_photo'){
@@ -175,37 +176,26 @@ Deno.serve(async(req:Request)=>{
    if(meta.type!=='file'||Number(meta.size)!==Number(f.size))throw new Problem('Файл загрузился не полностью. Нажмите «Повторить».');
    await rpc('complete_file',data);return reply({ok:true});
   }
-  const order=await rpc('internal',data);let root='disk:/Cloudshop-Client-Photos/'+order.id;
-  if(action==='download'&&['print','ready'].includes(data.variant)){
-   const delivery=await rpc('delivery_files',data),files=delivery.files as any[];if(!files.length)throw new Problem('Фотографии ещё не загружены');
+  const order=await rpc('internal',data);let root='disk:/Cloudshop-Client-Photos/'+order.id,archiveSnapshot='';
+  if(action==='download'){
+   const delivery=await rpc('delivery_files',data),files=delivery.files as any[];archiveSnapshot=JSON.stringify(delivery);if(!files.length)throw new Problem(data.batch_id?'Все фотографии этого архива удалены':'Фотографии ещё не загружены');
    const fingerprint=async(value:unknown)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))).map(v=>v.toString(16).padStart(2,'0')).join('');
    const snapshot=await fingerprint(delivery);root='disk:/Cloudshop-Client-Delivery/'+delivery.id+'/'+snapshot.slice(0,24);
    const safe=(value:string)=>value.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,130)||'Фото';
    const destinations=files.map(f=>root+'/'+String(f.position).padStart(2,'0')+'_'+safe(f.group)+'/'+f.id+'_'+safe(f.cropped?f.name.replace(/\.[^.]+$/,'')+'.jpg':f.name));
    const exists=async(path:string,size?:number)=>{try{const m=await disk(token,'/resources',{path,fields:'type,size'});return m.type==='file'&&(size===undefined||Number(m.size)===Number(size));}catch(e){if(e instanceof Problem&&e.status===404)return false;throw e;}};
    if(!await exists(root+'/О заказе.txt')){
-    let cursor=data.snapshot===snapshot&&Number.isInteger(data.cursor)?Math.max(0,Math.min(files.length,Number(data.cursor))):0;
-    const end=Math.min(cursor+8,files.length);let next=cursor;
-    await Promise.all(Array.from({length:Math.min(4,end-cursor)},async()=>{while(next<end){const i=next++,f=files[i],path=destinations[i];if(!await exists(path,f.size)){await folders(token,path.slice(0,path.lastIndexOf('/')));await operation(token,await disk(token,'/resources/copy',{from:f.path,path,overwrite:'true'},'POST'));if(!await exists(path,f.size))throw new Problem('Архив ещё готовится. Повторите скачивание.',503);}}}));
-    if(end<files.length)return reply({preparing:true,cursor:end,done:end,total:files.length,snapshot});
-    let missing=files.length,index=0;
-    await Promise.all(Array.from({length:Math.min(4,files.length)},async()=>{while(index<files.length){const i=index++;if(!await exists(destinations[i],files[i].size))missing=Math.min(missing,i);}}));
-    if(missing<files.length)return reply({preparing:true,cursor:missing,done:missing,total:files.length,snapshot});
+    const progress=await rpc('delivery_progress',{...data,snapshot}),done=new Set(progress.file_ids||[]);
+    const pending=files.map((f,i)=>({f,i})).filter(({f})=>!done.has(f.id)),chunk=pending.slice(0,2);
+    await Promise.all(chunk.map(async({f,i})=>{const path=destinations[i];if(!await exists(path,f.size)){await folders(token,path.slice(0,path.lastIndexOf('/')));try{await operation(token,await disk(token,'/resources/copy',{from:f.path,path,overwrite:'true'},'POST'),6);}catch(e){if(e instanceof Problem&&e.status===404&&await fingerprint(await rpc('delivery_files',data))!==snapshot)throw new Problem('Состав фотографий обновился. Архив будет собран заново.',409);throw e;}if(!await exists(path,f.size))throw new Problem('Архив ещё готовится. Повторите скачивание.',503);}}));
+    if(chunk.length)await rpc('delivery_mark',{...data,snapshot,file_ids:chunk.map(({f})=>f.id)});
+    if(pending.length>chunk.length)return reply({preparing:true,cursor:files.length-pending.length+chunk.length,done:files.length-pending.length+chunk.length,total:files.length,snapshot});
     if(await fingerprint(await rpc('delivery_files',data))!==snapshot)return reply({preparing:true,cursor:0,done:0,total:files.length});
-    await writeText(token,root+'/О заказе.txt','ПОЛАРОИД · Фотографии для печати\r\nЗаказ: '+(delivery.order_number||'без номера')+'\r\nКомментарий: '+(delivery.comment||'нет')+'\r\nОбработанные фотографии заменяют свои оригиналы. Остальные сохранены без изменений.\r\nВсего фотографий: '+files.length);
+    await writeText(token,root+'/О заказе.txt','ПОЛАРОИД · Фотографии для печати\r\nАрхив: '+(delivery.batch_number||'Все фото')+'\r\nЗаказ: '+(delivery.order_number||'без номера')+'\r\nКомментарий: '+(delivery.comment||'нет')+'\r\nОбработанные фотографии заменяют свои оригиналы. Остальные сохранены без изменений.\r\nВсего фотографий: '+files.length);
    }
   }
-  if(action==='finish'){
-   const m=await rpc('manifest',data);
-   if(!m.files.some((x:any)=>x.status==='ready')||m.files.some((x:any)=>x.status==='pending'))throw new Problem('Дождитесь загрузки всех фото или исключите файлы с ошибкой');
-   if(String(data.comment||'').length>3000)throw new Problem('Комментарий — до 3000 символов');
-   const lines=['ПОЛАРОИД · фотографии клиента','Филиал: '+m.branch,'Заказ: '+(m.order_number||'без номера'),m.source==='offline'?'Офлайн-заказ':'Персональная ссылка','',...m.groups.map((g:any)=>g.label+': '+m.files.filter((f:any)=>f.group_id===g.id&&f.status==='ready').length+' фото'),'','Комментарий:',String(data.comment||'Без комментария')];
-   await writeText(token,root+'/О заказе.txt',lines.join('\r\n'));
-   await disk(token,'/resources/publish',{path:root},'PUT');
-   return reply(await rpc('finish',{...data,snapshot:m.files.filter((f:any)=>f.status==='ready').map((f:any)=>f.id).sort()}));
-  }
   if(action==='download'){
-   const m=await rpc('manifest',data);if(!m.files.some((f:any)=>f.status==='ready'))throw new Problem('Фотографии ещё не загружены');
+   const latest=await rpc('delivery_files',data);if(JSON.stringify(latest)!==archiveSnapshot)return reply({preparing:true,cursor:0,done:0,total:latest.files.length});if(!latest.files.length)throw new Problem('Все фотографии этого архива удалены');
    await disk(token,'/resources/publish',{path:root},'PUT');
    const folder=await disk(token,'/resources',{path:root,fields:'public_url,public_key'});
    const folderUrl=trustedHref(folder.public_url);

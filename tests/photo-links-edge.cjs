@@ -1,11 +1,13 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),ts=require('typescript');
-let deliveryFiles=Array.from({length:10},(_,i)=>({id:'delivery'+i,name:'Фото'+i+(i%2?'.png':'.jpg'),group:'10x15',position:1,path:i%2?'disk:/Cloudshop-Client-Photos/order1/original'+i+'.png':'disk:/Cloudshop-Client-Crops/order1/processed'+i+'.jpg',size:123,cropped:i%2===0,render_id:i%2?null:'render'+i})),deliverySaved=new Set();
+let deliveryFiles=Array.from({length:10},(_,i)=>({id:'delivery'+i,name:'Фото'+i+(i%2?'.png':'.jpg'),group:'10x15',position:1,path:i%2?'disk:/Cloudshop-Client-Photos/order1/original'+i+'.png':'disk:/Cloudshop-Client-Crops/order1/processed'+i+'.jpg',size:123,cropped:i%2===0,render_id:i%2?null:'render'+i})),deliverySaved=new Set(),deliveryProgress=new Map();
 let handler,rpcs=[],fetches=[],diskMode='normal',currentAction='';
 const fakeToken='test-storage-token-never-return-this';
 const db={auth:{getUser:async jwt=>({data:{user:jwt==='valid-admin'?{id:'admin'}:null},error:jwt==='valid-admin'?null:{message:'invalid'}})},rpc:async(name,args)=>{
  rpcs.push(args);const d=args.p_data;let data={ok:true};
  switch(args.p_action){
-  case 'delivery_files':data={id:'order1',files:deliveryFiles};break;
+  case 'delivery_progress':data={file_ids:deliveryProgress.get(d.snapshot)||[]};break;
+  case 'delivery_mark':deliveryProgress.set(d.snapshot,[...(deliveryProgress.get(d.snapshot)||[]),...d.file_ids]);break;
+  case 'delivery_files':data={id:'order1',batch_id:d.batch_id,files:d.batch_id==='batch-one'?deliveryFiles.slice(0,1):d.batch_id==='batch-two'?deliveryFiles.slice(1,2):deliveryFiles};break;
   case 'remove_begin':data={order_id:'order1',path:'disk:/Cloudshop-Client-Photos/order1/photo.jpg',target:'disk:/Cloudshop-Client-Ready/order1/photo.jpg'};break;
   case 'secret':data={token:fakeToken};break;
   case 'branches':data={admin:args.p_actor==='admin',branches:[],configured:true};break;
@@ -19,7 +21,7 @@ const db={auth:{getUser:async jwt=>({data:{user:jwt==='valid-admin'?{id:'admin'}
  return {data,error:null};
 }};
 const context={console,Request,Response,Headers,URL,URLSearchParams,TextEncoder,AbortSignal,crypto:require('node:crypto').webcrypto,createClient:()=>db,Deno:{env:{get:()=>''},serve:h=>handler=h},fetch:async(url,opt={})=>{
- fetches.push({url:String(url),opt});const u=new URL(url);let body={};
+ fetches.push({url:String(url),opt});const u=new URL(url);let body={};if(diskMode==='remove-during-copy'&&u.pathname.endsWith('/resources/copy')){deliveryFiles=deliveryFiles.slice(1);diskMode='normal';return new Response('{}',{status:404});}
  if(u.pathname.endsWith('/resources/copy'))deliverySaved.add(u.searchParams.get('path'));
  if(u.pathname.endsWith('/resources/upload')&&u.searchParams.get('path')?.includes('Cloudshop-Client-Delivery'))deliverySaved.add(u.searchParams.get('path'));
  if(u.pathname.endsWith('/resources')&&opt.method!=='PUT'&&u.searchParams.get('path')?.includes('Cloudshop-Client-Delivery')&&/\/(delivery[0-9]+_|О заказе)/.test(u.searchParams.get('path'))&&!deliverySaved.has(u.searchParams.get('path')))return new Response('{}',{status:404});
@@ -55,9 +57,11 @@ async function call(action,data={},jwt='',customOrigin=origin){currentAction=act
  assert.equal((await call('complete_file',{token,id})).b.ok,true);
  const skip=await call('skip',{token,id});assert.equal(skip.b.saved,true,'already uploaded originals are retained');
  diskMode='missing';assert.equal((await call('skip',{token,id})).b.ok,true);diskMode='normal';
- assert.equal((await call('finish',{token,comment:'Без полей'})).b.ok,true);
- assert.deepEqual(Array.from(rpcs.find(x=>x.p_action==='finish').p_data.snapshot),['f1']);
- const mixed=await call('download',{token,variant:'ready'});assert.equal(mixed.b.preparing,true);assert.equal(mixed.b.done,8);const finished=await call('download',{token,variant:'ready',snapshot:mixed.b.snapshot,cursor:mixed.b.cursor});assert.equal(finished.r.status,200);assert.ok(finished.b.href);const mixedCopies=fetches.filter(x=>x.url.includes('/resources/copy?')&&x.url.includes('Cloudshop-Client-Delivery'));assert.equal(mixedCopies.length,10);assert.equal(mixedCopies.filter(x=>new URL(x.url).searchParams.get('from').includes('Crops')).length,5);assert.equal(mixedCopies.filter(x=>new URL(x.url).searchParams.get('from').includes('Photos')).length,5);const count=mixedCopies.length;await call('download',{token,variant:'ready'});assert.equal(fetches.filter(x=>x.url.includes('/resources/copy?')&&x.url.includes('Cloudshop-Client-Delivery')).length,count);
+ diskMode='unauthorized';const finishFetches=fetches.length;assert.equal((await call('finish',{token,comment:'Без полей'})).b.ok,true);assert.equal(fetches.length,finishFetches,'finish must not wait for Disk metadata/publication');diskMode='normal';
+ assert.equal(rpcs.find(x=>x.p_action==='finish').p_data.token,token);
+ const mixed=await call('download',{token,variant:'ready'});assert.equal(mixed.b.preparing,true);assert.equal(mixed.b.done,2);let finished=mixed;while(finished.b.preparing)finished=await call('download',{token,variant:'ready',snapshot:finished.b.snapshot,cursor:finished.b.cursor});assert.equal(finished.r.status,200);assert.ok(finished.b.href);const mixedCopies=fetches.filter(x=>x.url.includes('/resources/copy?')&&x.url.includes('Cloudshop-Client-Delivery'));assert.equal(mixedCopies.length,10);assert.equal(mixedCopies.filter(x=>new URL(x.url).searchParams.get('from').includes('Crops')).length,5);assert.equal(mixedCopies.filter(x=>new URL(x.url).searchParams.get('from').includes('Photos')).length,5);const count=mixedCopies.length;await call('download',{token,variant:'ready'});assert.equal(fetches.filter(x=>x.url.includes('/resources/copy?')&&x.url.includes('Cloudshop-Client-Delivery')).length,count);
+ const batchOne=await call('download',{token,variant:'ready',batch_id:'batch-one'});assert(batchOne.b.href);const batchTwo=await call('download',{token,variant:'ready',batch_id:'batch-two'});assert(batchTwo.b.href);assert(rpcs.some(x=>x.p_action==='delivery_files'&&x.p_data.batch_id==='batch-two'));
+ deliveryFiles=deliveryFiles.map(f=>({...f,name:'New_'+f.name}));diskMode='remove-during-copy';assert.equal((await call('download',{token,variant:'ready'})).r.status,409,'concurrent removal restarts the snapshot');let repaired=await call('download',{token,variant:'ready'});while(repaired.b.preparing)repaired=await call('download',{token,variant:'ready',snapshot:repaired.b.snapshot,cursor:repaired.b.cursor});assert(repaired.b.href,'a removed source must not break subsequent downloads');
  const archive=await call('download',{token});assert.equal(archive.b.href,'https://download.disk.yandex.net/folder.zip');
  assert.ok(fetches.some(x=>x.url.includes('/public/resources/download?')));
  assert.equal((await call('crop_source',{token,id})).b.href,'https://download.disk.yandex.net/original.jpg');
