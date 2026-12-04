@@ -549,6 +549,7 @@ body.has-task-banner .modal{padding-bottom:calc(var(--task-banner-h,0px) + 10px)
       <button id="salesCatalogPriceBtn" class="secondary tile"><svg class="ic" aria-hidden="true"><use href="#i-tag"/></svg><span class="tile-name">Товары и услуги</span><span class="tile-hint">Цены, опт и описание позиций</span></button>
       <button id="photoLinksBtn" class="secondary tile tile-photo"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 4 4 3-3 4 4"/></svg><span class="tile-name">Ссылка для фото</span><span class="tile-hint">Загрузка фото без потери качества</span></button>
       <button id="templatesBtn" class="secondary tile"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg><span class="tile-name">Шаблоны</span><span class="tile-hint">Готовые ответы клиентам</span></button>
+      <button type="button" id="printReordersBtn" class="secondary tile"><svg class="ic" aria-hidden="true"><use href="#i-box"/></svg><span class="tile-name">&#1055;&#1077;&#1088;&#1077;&#1079;&#1072;&#1082;&#1072;&#1079;&#1099;</span></button>
       <button id="staffPriceBtn" class="secondary tile"><svg class="ic" aria-hidden="true"><use href="#i-price"/></svg><span class="tile-name">Прайс для сотрудников</span><span class="tile-hint">Все товары и услуги с ценами</span></button>
     </div>
   </div>
@@ -7283,5 +7284,10 @@ $('staffSave').onclick=async()=>{
 <script src="catalog-guide.js?v=1"></script>
 <script src="report-refresh.js?v=1"></script>
 <script src="announcement-read-refresh.js?v=20261202"></script>
+<dialog id="printReordersDialog" aria-label="&#1055;&#1077;&#1088;&#1077;&#1079;&#1072;&#1082;&#1072;&#1079;&#1099;" style="width:min(1190px,96vw);max-width:96vw;padding:12px;border:0;border-radius:16px">
+  <form method="dialog" style="display:flex;justify-content:flex-end;margin-bottom:6px"><button type="submit" class="secondary">&#1047;&#1072;&#1082;&#1088;&#1099;&#1090;&#1100;</button></form>
+  <iframe title="&#1055;&#1077;&#1088;&#1077;&#1079;&#1072;&#1082;&#1072;&#1079;&#1099;" style="width:100%;height:78vh;border:0"></iframe>
+</dialog>
+<script src="cloudshop-reorders.js"></script>
 </body>
 </html>
