@@ -81,7 +81,7 @@ begin
       or coalesce(file->>'size','') !~ '^[1-9][0-9]{0,8}$'
       or coalesce(file->>'copies','') !~ '^[1-9][0-9]{0,4}$'
     then raise exception 'Недопустимые параметры файла'; end if;
-    if (file->>'size')::bigint > case when p_direction = 'business' then 10485760 else 524288000 end
+    if (file->>'size')::bigint > (case when p_direction = 'business' then 10485760 else 524288000 end)
       or (file->>'copies')::integer > 10000
       or (p_direction = 'wideformat' and file->>'name' !~* '\.tiff?$')
       or (p_direction = 'dtf' and file->>'name' !~* '\.(png|psd|tiff?)$')
