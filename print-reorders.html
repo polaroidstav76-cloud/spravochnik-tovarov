@@ -10,6 +10,18 @@
 <main>
   <h1>Перезаказы</h1>
   <div class="muted">Локальный приём макетов. Отправка партнёрам пока не подключена.</div>
+  <details id="dispatch-settings" hidden>
+    <summary>Получатели и расписание</summary>
+    <form id="dispatch-form">
+      <label class="field">Партнёр <select id="dispatch-direction"><option value="wideformat">Широкоформатная печать</option><option value="workshop">Мастерская</option></select></label>
+      <label class="field">Почта получателя <input id="dispatch-recipient" type="email" required></label>
+      <fieldset id="dispatch-days"><legend>Дни отправки</legend></fieldset>
+      <label class="field">Время по Москве через запятую <input id="dispatch-hours" placeholder="12:00, 18:00"></label>
+      <label><input id="dispatch-enabled" type="checkbox" style="width:auto"> Отправлять по расписанию</label>
+      <button>Сохранить настройки</button>
+      <p id="dispatch-message" role="status"></p>
+    </form>
+  </details>
   <div class="grid">
     <section>
       <h2>Новый заказ</h2>
@@ -50,6 +62,8 @@ const directions = {
   business: ['Мастерфото · Визитки', '.jpg,.jpeg', 'JPG, 1110 × 638 пикселей, 300 dpi, до 10 МБ на сторону.'],
 };
 let orders = [];
+let administrator = false;
+let dispatchSettings = [];
 let resumed = null;
 const message = text => { $('message').textContent = text; };
 
@@ -107,8 +121,19 @@ function render() {
   for (const order of matches) {
     const card = document.createElement('article');
     const state = {ready:'Макеты сохранены', uploading:'Загрузка не завершена', cancelled:'Отменён'};
+    const job = order.print_dispatch_jobs;
+    const dispatchState = {waiting:'Ожидает отправки',working:'Готовится архив',sending:'Передаётся почте',
+      sent:'Почта приняла письмо',uncertain:'Проверьте результат вручную',failed:'Отправка остановлена'};
     card.append(element('strong', directions[order.direction][0] + ' · ' + order.branch),
       element('p', state[order.state] + ' · ' + order.id.slice(0, 8), 'state'));
+    if (job) card.append(element('p', dispatchState[job.state], 'state'));
+    if (administrator && !job && order.state === 'ready' && dispatchSettings.some(s => s.direction === order.direction)) {
+      card.append(action('Отправить сейчас', async () => {
+        if (!confirm('Поставить заказ в очередь на отправку партнёру?')) return;
+        await api('/' + order.id + '/dispatch', post({}));
+        await refresh();
+      }));
+    }
     if (order.quantity) card.append(element('p', order.quantity + ' шт. · сторон: ' + order.sides));
     order.files.forEach((file, index) => {
       const row = element('p', file.name + (order.direction === 'dtf' ? ' · копий: ' + file.copies : ''));
@@ -135,7 +160,7 @@ function render() {
         $('files').focus();
       }));
     }
-    if (order.state !== 'cancelled') {
+    if (order.state !== 'cancelled' && !['sending','sent','uncertain'].includes(job?.state)) {
       card.append(' ', action('Отменить заказ', async () => {
         if (!confirm('Отменить этот заказ?')) return;
         await api('/' + order.id + '/cancel', post({}));
@@ -147,6 +172,49 @@ function render() {
   }
 }
 async function refresh() { orders = await api(''); render(); }
+async function setupDispatch() {
+  administrator = await api('/admin');
+  if (!administrator) return;
+  const weekdays = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+  const controls = weekdays.map((name, index) => {
+    const label = element('label', name);
+    const field = Object.assign(document.createElement('input'), {type:'checkbox', value:index+1});
+    field.style.width = 'auto';
+    label.prepend(field);
+    $('dispatch-days').append(label, ' ');
+    return field;
+  });
+  const populate = () => {
+    const entry = dispatchSettings.find(s => s.direction === $('dispatch-direction').value);
+    $('dispatch-recipient').value = entry?.recipient ?? '';
+    $('dispatch-hours').value = entry?.hours.map(time => time.slice(0,5)).join(', ') ?? '';
+    $('dispatch-enabled').checked = entry?.enabled ?? false;
+    controls.forEach(field => {field.checked = entry?.days.includes(Number(field.value)) ?? false;});
+  };
+  dispatchSettings = await api('/settings');
+  populate();
+  $('dispatch-settings').hidden = false;
+  $('dispatch-direction').onchange = populate;
+  $('dispatch-form').onsubmit = async event => {
+    event.preventDefault();
+    const status = $('dispatch-message');
+    const hours = $('dispatch-hours').value.split(',').map(value => value.trim()).filter(Boolean);
+    const days = controls.filter(field => field.checked).map(field => Number(field.value));
+    const enabled = $('dispatch-enabled').checked;
+    if (hours.length > 8 || hours.some(value => !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) || (enabled && (!days.length || !hours.length))) {
+      status.textContent = 'Для расписания выберите дни и укажите до 8 значений времени в формате ЧЧ:ММ.';
+      return;
+    }
+    try {
+      await api('/settings', post({direction:$('dispatch-direction').value, recipient:$('dispatch-recipient').value, days, hours, enabled}));
+      dispatchSettings = await api('/settings');
+      render();
+      status.textContent = 'Настройки сохранены.';
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  };
+}
 $('direction').onchange = () => { resumed = null; $('files').value = ''; fileFields(); };
 $('files').onchange = fileFields;
 $('search').oninput = render;
@@ -203,7 +271,8 @@ async function initialize() {
   let branches;
   if (integrated) {
     branches = await window.parent.cloudshopPrintRequest('/branches');
-    document.querySelector('main > .muted').textContent = 'Приём макетов от филиалов. Отправка партнёрам пока не подключена.';
+    document.querySelector('main > .muted').textContent = 'Приём и очередь макетов от филиалов.';
+    await setupDispatch();
     document.querySelector('.grid section:nth-child(2) > .muted').textContent = 'Макеты и очередь хранятся в закрытом хранилище Клаудшопа.';
   } else {
     const response = await fetch('/api/branches');

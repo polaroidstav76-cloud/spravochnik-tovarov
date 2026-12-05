@@ -20,8 +20,14 @@
     if (!user) throw new Error('Войдите в Клаудшоп.');
     const table = () => db.from('print_reorders');
     if (path === '/branches') return (await branches()).map(branch => branch.name);
+    if (path === '/admin') return result(await db.rpc('is_admin'));
+    if (path === '/settings') {
+      if (!options) return result(await db.from('print_dispatch_settings').select('*'));
+      const settings = JSON.parse(options.body);
+      return result(await db.from('print_dispatch_settings').upsert({...settings, changed_at:new Date().toISOString()}));
+    }
     if (!options && path === '') {
-      return result(await table().select('id,branch,direction,files,sides,quantity,state').order('created', {ascending:false}).limit(100));
+      return result(await table().select('id,branch,direction,files,sides,quantity,state,print_dispatch_jobs(state,problem)').order('created', {ascending:false}).limit(100));
     }
     if (path === '') {
       const draft = JSON.parse(options.body);
@@ -34,9 +40,10 @@
       }));
       return {id:draft.id,state:saved};
     }
-    const match = /^\/([a-f0-9]{32})\/(finish|cancel|copies|file\/\d+)$/.exec(path);
+    const match = /^\/([a-f0-9]{32})\/(finish|cancel|copies|dispatch|file\/\d+)$/.exec(path);
     if (!match) throw new Error('Действие недоступно.');
     const [, id, action] = match;
+    if (action === 'dispatch') return result(await db.rpc('queue_print_dispatch',{p_order:id}));
     if (action.startsWith('file/')) {
       const offset = Number(options.headers['Upload-Offset']);
       const index = Number(action.split('/')[1]);
