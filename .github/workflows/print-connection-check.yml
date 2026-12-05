@@ -15,6 +15,7 @@ jobs:
       YANDEX_DISK_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
       YANDEX_SMTP_USER: ${{ secrets.YANDEX_SMTP_USER }}
       YANDEX_SMTP_PASSWORD: ${{ secrets.YANDEX_SMTP_PASSWORD }}
+      PRINT_WORKER_TOKEN: ${{ secrets.PRINT_WORKER_TOKEN }}
     steps:
       - name: Check Disk and SMTP without sending mail
         run: |
@@ -24,6 +25,18 @@ jobs:
           from urllib.error import HTTPError
 
           failed = False
+          try:
+              from urllib.parse import urlencode
+              url = "https://tmxluzvymwldtxbaiekn.supabase.co/functions/v1/print-dispatch-worker?"
+              url += urlencode({"target": "/rest/v1/rpc/claim_print_dispatch"})
+              request = Request(url, data=b"{}", headers={"Content-Type": "application/json",
+                                "x-print-worker-token": os.environ["PRINT_WORKER_TOKEN"]})
+              with urlopen(request, timeout=20) as response:
+                  assert json.load(response) is None
+              print("Supabase worker authenticated; queue empty.")
+          except Exception as error:
+              print("Queue check failed:", type(error).__name__, getattr(error, "code", ""))
+              failed = True
           try:
               request = Request("https://cloud-api.yandex.net/v1/disk",
                                 headers={"Authorization": "OAuth " + os.environ["YANDEX_DISK_TOKEN"]})

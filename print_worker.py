@@ -18,14 +18,15 @@ CHUNK_SIZE = 4 * 1024**2
 class Supabase:
     def __init__(self):
         self.url = os.environ["SUPABASE_URL"].rstrip("/")
-        self.key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+        self.key = os.environ["PRINT_WORKER_TOKEN"]
 
     def request(self, path, method="GET", body=None, raw=False):
-        headers = {"apikey": self.key, "Authorization": "Bearer " + self.key}
+        headers = {"x-print-worker-token": self.key}
         if body is not None:
             headers.update({"Content-Type": "application/json", "Prefer": "return=representation"})
         data = json.dumps(body).encode() if body is not None else None
-        with urlopen(Request(self.url + path, data=data, headers=headers, method=method), timeout=40) as response:
+        endpoint = self.url + "/functions/v1/print-dispatch-worker?" + urlencode({"target": path})
+        with urlopen(Request(endpoint, data=data, headers=headers, method=method), timeout=40) as response:
             payload = response.read()
         return payload if raw else (json.loads(payload) if payload else None)
 
