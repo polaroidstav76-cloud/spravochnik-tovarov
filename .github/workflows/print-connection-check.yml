@@ -1,0 +1,50 @@
+name: Check print connections
+on:
+  push:
+    branches: [cloudshop-print-reorders]
+    paths: [.github/workflows/print-connection-check.yml]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      YANDEX_DISK_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
+      YANDEX_SMTP_USER: ${{ secrets.YANDEX_SMTP_USER }}
+      YANDEX_SMTP_PASSWORD: ${{ secrets.YANDEX_SMTP_PASSWORD }}
+    steps:
+      - name: Check Disk and SMTP without sending mail
+        run: |
+          python3 - <<'PY'
+          import json, os, smtplib, ssl
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError
+
+          failed = False
+          try:
+              request = Request("https://cloud-api.yandex.net/v1/disk",
+                                headers={"Authorization": "OAuth " + os.environ["YANDEX_DISK_TOKEN"]})
+              with urlopen(request, timeout=20) as response:
+                  info = json.load(response)
+              print("Disk OAuth accepted; available bytes:", info["total_space"] - info["used_space"])
+          except HTTPError as error:
+              print(f"Disk rejected the check: HTTP {error.code}")
+              failed = True
+          except Exception as error:
+              print("Disk check failed:", type(error).__name__)
+              failed = True
+          try:
+              with smtplib.SMTP_SSL("smtp.yandex.ru", 465, timeout=20, context=ssl.create_default_context()) as client:
+                  client.login(os.environ["YANDEX_SMTP_USER"], os.environ["YANDEX_SMTP_PASSWORD"])
+              print("SMTP login accepted. No email sent.")
+          except smtplib.SMTPResponseException as error:
+              print(f"SMTP rejected the check: status {error.smtp_code}")
+              failed = True
+          except Exception as error:
+              print("SMTP check failed:", type(error).__name__)
+              failed = True
+          raise SystemExit(int(failed))
+          PY
