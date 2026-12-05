@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 25
     env:
       SUPABASE_URL: https://tmxluzvymwldtxbaiekn.supabase.co
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PRINT_SUPABASE_SERVICE_ROLE_KEY }}
+      PRINT_WORKER_TOKEN: ${{ secrets.PRINT_WORKER_TOKEN }}
       YANDEX_DISK_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
       YANDEX_SMTP_USER: ${{ secrets.YANDEX_SMTP_USER }}
       YANDEX_SMTP_PASSWORD: ${{ secrets.YANDEX_SMTP_PASSWORD }}
