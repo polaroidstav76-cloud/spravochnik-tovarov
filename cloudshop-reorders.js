@@ -27,7 +27,7 @@
       return result(await db.from('print_dispatch_settings').upsert({...settings, changed_at:new Date().toISOString()}));
     }
     if (!options && path === '') {
-      return result(await table().select('id,branch,direction,files,sides,quantity,state,print_dispatch_jobs(state,problem)').order('created', {ascending:false}).limit(100));
+      return result(await table().select('id,branch,direction,files,sides,quantity,state,print_dispatch_jobs(state,problem,sent_at)').order('created', {ascending:false}).limit(100));
     }
     if (path === '') {
       const draft = JSON.parse(options.body);

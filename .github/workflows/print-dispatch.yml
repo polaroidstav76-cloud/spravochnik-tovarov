@@ -24,4 +24,5 @@ jobs:
       YANDEX_SMTP_PASSWORD: ${{ secrets.YANDEX_SMTP_PASSWORD }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: python3 -m pip install --disable-pip-version-check 'Pillow==12.3.0'
       - run: python3 print_worker.py

@@ -136,7 +136,7 @@ class YandexDisk:
         return link
 
 
-def send_link(*, sender, password, recipient, dispatch_id, subject, body, link, before_data):
+def send_link(*, sender, password, recipient, dispatch_id, subject, body, link, before_data, attachments=()):
     """Persist the sending state in before_data; success means SMTP accepted DATA."""
     if not re.fullmatch(r"[a-f0-9]{32}", dispatch_id):
         raise ValueError("Недопустимый номер отправки.")
@@ -149,7 +149,11 @@ def send_link(*, sender, password, recipient, dispatch_id, subject, body, link, 
     message["Subject"] = subject
     message["Date"] = formatdate(usegmt=True)
     message["Message-ID"] = f"<cloudshop-{dispatch_id}@{sender.rsplit('@', 1)[1]}>"
-    message.set_content(body.replace("{link}", link) if "{link}" in body else f"{body}\n\n{link}")
+    if link:
+        body = body.replace("{link}", link) if "{link}" in body else f"{body}\n\n{link}"
+    message.set_content(body)
+    for name, data in attachments:
+        message.add_attachment(data, maintype="image", subtype="jpeg", filename=name)
     with smtplib.SMTP_SSL("smtp.yandex.ru", 465, timeout=30, context=ssl.create_default_context()) as client:
         client.login(sender, password)
         for command, address in ((client.mail, sender), (client.rcpt, recipient)):

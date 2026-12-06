@@ -15,6 +15,28 @@ from print_transport import MailUncertain, YandexDisk, build_archive, send_link
 CHUNK_SIZE = 4 * 1024**2
 
 
+class InvalidPrintFile(ValueError):
+    pass
+
+
+def business_attachments(files):
+    from PIL import Image
+
+    attachments = []
+    for _, name, source in files:
+        try:
+            with Image.open(source) as image:
+                if image.format != "JPEG" or sorted(image.size) != [638, 1110]:
+                    raise InvalidPrintFile("Визитки: замените файл на JPG 1110 × 638 пикселей.")
+                if image.info.get("dpi") != (300, 300):
+                    raise InvalidPrintFile("Визитки: экспортируйте JPG с разрешением 300 dpi.")
+                image.load()
+        except (OSError, Image.DecompressionBombError):
+            raise InvalidPrintFile("Визитки: JPG повреждён. Экспортируйте его заново.") from None
+        attachments.append((name, source.read_bytes()))
+    return attachments
+
+
 class Supabase:
     def __init__(self):
         self.url = os.environ["SUPABASE_URL"].rstrip("/")
@@ -56,6 +78,10 @@ class Supabase:
 
 def dispatch(db, disk, claimed):
     job, order = claimed["job"], claimed["order"]
+    attachments = []
+    subject = "Клаудшоп · Перезаказ"
+    body = "Филиал: " + order["branch"]
+    link = None
     try:
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -64,12 +90,19 @@ def dispatch(db, disk, claimed):
                 target = root / str(index)
                 db.download(order, index, file["size"], target)
                 files.append((order["branch"], file["name"], target))
-            archive = root / "order.zip"
-            build_archive(archive, files)
-            link = disk.archive_link(order["id"], archive)
+            if order.get("direction") == "business":
+                attachments = business_attachments(files)
+                subject = "Клаудшоп · Визитки Мастерфото"
+                body += f"\nТираж: {order['quantity']} шт.\nСторон: {order['sides']}"
+            else:
+                archive = root / "order.zip"
+                build_archive(archive, files)
+                link = disk.archive_link(order["id"], archive)
         send_link(sender=os.environ["YANDEX_SMTP_USER"], password=os.environ["YANDEX_SMTP_PASSWORD"],
-                  recipient=job["recipient"], dispatch_id=order["id"], subject="Клаудшоп · Перезаказ",
-                  body="Филиал: " + order["branch"], link=link, before_data=lambda: db.before_data(job))
+                  recipient=job["recipient"], dispatch_id=order["id"], subject=subject,
+                  body=body, link=link, before_data=lambda: db.before_data(job), attachments=attachments)
+    except InvalidPrintFile as error:
+        db.update(job, state="failed", problem=str(error))
     except MailUncertain:
         db.update(job, state="uncertain", problem="Проверьте письмо перед повтором")
     except (OSError, ValueError, RuntimeError, smtplib.SMTPException) as error:

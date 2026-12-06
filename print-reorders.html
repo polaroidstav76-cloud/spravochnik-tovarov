@@ -20,7 +20,7 @@ article progress{accent-color:var(--partner)}
   <details id="dispatch-settings" hidden>
     <summary>Получатели и расписание</summary>
     <form id="dispatch-form">
-      <label class="field">Партнёр <select id="dispatch-direction"><option value="wideformat">Широкоформатная печать</option><option value="workshop">Мастерская</option></select></label>
+      <label class="field">Партнёр <select id="dispatch-direction"><option value="wideformat">Широкоформатная печать</option><option value="workshop">Мастерская</option><option value="business">Мастерфото · Визитки</option></select></label>
       <label class="field">Почта получателя <input id="dispatch-recipient" type="email" required></label>
       <fieldset id="dispatch-days"><legend>Дни отправки</legend></fieldset>
       <label class="field">Время по Москве через запятую <input id="dispatch-hours" placeholder="12:00, 18:00"></label>
@@ -57,6 +57,7 @@ article progress{accent-color:var(--partner)}
       <p class="muted">Макеты и очередь хранятся на компьютере, где запущена форма.</p>
       <label class="field">Поиск по имени файла или филиалу <input id="search" type="search"></label>
       <div id="orders" aria-live="polite"></div>
+      <div id="dispatch-history"></div>
     </section>
   </div>
 </main>
@@ -124,9 +125,28 @@ function action(label, run) {
 }
 function render() {
   const query = $('search').value.trim().toLocaleLowerCase('ru');
-  const matches = orders.filter(order => order.state !== 'cancelled' && [order.branch, directions[order.direction][0],
+  const matches = orders.filter(order => order.state !== 'cancelled' && order.print_dispatch_jobs?.state !== 'sent' && [order.branch, directions[order.direction][0],
     ...order.files.map(file => file.name)].some(value => value.toLocaleLowerCase('ru').includes(query)));
   $('orders').replaceChildren();
+  const history = $('dispatch-history');
+  history.replaceChildren();
+  const since = Date.now() - 14 * 86400000;
+  for (const [direction, [name]] of Object.entries(directions)) {
+    const sent = orders.filter(order => order.direction === direction && order.print_dispatch_jobs?.state === 'sent');
+    if (!sent.length) continue;
+    const details = document.createElement('details');
+    details.dataset.partner = direction;
+    details.append(element('summary', 'Отправленные заказы · ' + name));
+    for (const order of sent) {
+      const when = order.print_dispatch_jobs.sent_at;
+      if (when && Date.parse(when) < since) continue;
+      const date = when ? new Intl.DateTimeFormat('ru', {dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(when)) + ' МСК' : 'Дата отправки не записана';
+      const card = element('article', date + ' · ' + order.branch + ' · ' + order.files.map(file => file.name).join(', '));
+      card.dataset.partner = direction;
+      details.append(card);
+    }
+    history.append(details);
+  }
   if (!matches.length) $('orders').append(element('p', query ? 'Ничего не найдено.' : 'В очереди пока нет заказов.', 'muted'));
   for (const order of matches) {
     const card = document.createElement('article');
@@ -138,6 +158,11 @@ function render() {
     card.append(element('strong', directions[order.direction][0] + ' · ' + order.branch),
       element('p', state[order.state] + ' · ' + order.id.slice(0, 8), 'state'));
     if (job) card.append(element('p', dispatchState[job.state], 'state'));
+    if (job?.state === 'failed' && job.problem) {
+      const problem = element('p', job.problem);
+      problem.style.color = '#a51924';
+      card.append(problem);
+    }
     if (['working','sending'].includes(job?.state)) {
       const indicator = document.createElement('progress');
       indicator.setAttribute('aria-label', dispatchState[job.state]);
