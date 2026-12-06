@@ -40,10 +40,15 @@
       }));
       return {id:draft.id,state:saved};
     }
-    const match = /^\/([a-f0-9]{32})\/(finish|cancel|copies|dispatch|file\/\d+)$/.exec(path);
+    const match = /^\/([a-f0-9]{32})\/(finish|cancel|copies|dispatch|preview|approve-dtf|file\/\d+)$/.exec(path);
     if (!match) throw new Error('Действие недоступно.');
     const [, id, action] = match;
     if (action === 'dispatch') return result(await db.rpc('queue_print_dispatch',{p_order:id}));
+    if (action === 'approve-dtf') return result(await db.rpc('approve_print_dtf',{p_order:id}));
+    if (action === 'preview') {
+      const row = result(await db.from('print_dispatch_jobs').select('dtf_preview').eq('order_id',id).eq('state','review').single());
+      return row.dtf_preview;
+    }
     if (action.startsWith('file/')) {
       const offset = Number(options.headers['Upload-Offset']);
       const index = Number(action.split('/')[1]);

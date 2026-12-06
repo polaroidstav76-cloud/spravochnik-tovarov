@@ -92,7 +92,7 @@ class YandexDisk:
                 raise
 
     @staticmethod
-    def upload(href, archive, size):
+    def upload(href, archive, size, content_type="application/zip"):
         url = urlsplit(href)
         if url.scheme != "https" or not url.hostname or url.username or url.password:
             raise ValueError("Яндекс Диск вернул неверный адрес загрузки.")
@@ -102,7 +102,7 @@ class YandexDisk:
             with archive.open("rb") as stream:
                 connection.request("PUT", target, body=stream, headers={
                     "Content-Length": str(size),
-                    "Content-Type": "application/zip",
+                    "Content-Type": content_type,
                 })
                 with connection.getresponse() as response:
                     if response.status not in (200, 201, 202, 204):
@@ -133,6 +133,38 @@ class YandexDisk:
         link = saved.get("public_url")
         if not link or urlsplit(link).scheme != "https":
             raise RuntimeError("Яндекс Диск ещё не выдал ссылку.")
+        return link
+
+    def dtf_path(self, dispatch_id):
+        if not re.fullmatch(r"[a-f0-9]{32}", dispatch_id):
+            raise ValueError("Недопустимый номер отправки.")
+        return f"disk:/{self.folder}/{dispatch_id}-DTF.png"
+
+    def save_dtf(self, dispatch_id, canvas):
+        path = self.dtf_path(dispatch_id)
+        self.ensure_folder()
+        with canvas.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        size = canvas.stat().st_size
+        remote = self.resource(path)
+        if not remote:
+            href = self.request("GET", "/upload", path=path, overwrite="false")["href"]
+            self.upload(href, canvas, size, "image/png")
+            remote = self.resource(path)
+        if not remote or remote.get("size") != size or remote.get("sha256") != digest:
+            raise RuntimeError("Яндекс Диск не подтвердил целостность ДТФ-холста.")
+
+    def publish_dtf(self, dispatch_id):
+        path = self.dtf_path(dispatch_id)
+        remote = self.resource(path)
+        if not remote:
+            raise RuntimeError("ДТФ-холст не найден на Яндекс Диске.")
+        if not remote.get("public_url"):
+            self.request("PUT", "/publish", path=path)
+            remote = self.resource(path) or {}
+        link = remote.get("public_url")
+        if not link or urlsplit(link).scheme != "https":
+            raise RuntimeError("Яндекс Диск не выдал ссылку на ДТФ-холст.")
         return link
 
 

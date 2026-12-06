@@ -20,7 +20,7 @@ article progress{accent-color:var(--partner)}
   <details id="dispatch-settings" hidden>
     <summary>Получатели и расписание</summary>
     <form id="dispatch-form">
-      <label class="field">Партнёр <select id="dispatch-direction"><option value="wideformat">Широкоформатная печать</option><option value="workshop">Мастерская</option><option value="business">Мастерфото · Визитки</option></select></label>
+      <label class="field">Партнёр <select id="dispatch-direction"><option value="wideformat">Широкоформатная печать</option><option value="dtf">ДТФ-печать</option><option value="workshop">Мастерская</option><option value="business">Мастерфото · Визитки</option></select></label>
       <label class="field">Почта получателя <input id="dispatch-recipient" type="email" required></label>
       <fieldset id="dispatch-days"><legend>Дни отправки</legend></fieldset>
       <label class="field">Время по Москве через запятую <input id="dispatch-hours" placeholder="12:00, 18:00"></label>
@@ -153,11 +153,28 @@ function render() {
     card.dataset.partner = order.direction;
     const state = {ready:'Макеты сохранены', uploading:'Загрузка не завершена', cancelled:'Отменён'};
     const job = order.print_dispatch_jobs;
-    const dispatchState = {waiting:'Ожидает отправки',working:'Готовится архив',sending:'Передаётся почте',
+    const dispatchState = {waiting:'Ожидает отправки',working:order.direction === 'dtf' ? 'Подготавливается ДТФ-холст' : 'Готовится архив',review:'ДТФ-холст ждёт проверки',sending:'Передаётся почте',
       sent:'Почта приняла письмо',uncertain:'Проверьте результат вручную',failed:'Отправка остановлена'};
     card.append(element('strong', directions[order.direction][0] + ' · ' + order.branch),
       element('p', state[order.state] + ' · ' + order.id.slice(0, 8), 'state'));
     if (job) card.append(element('p', dispatchState[job.state], 'state'));
+    if (job?.state === 'review') {
+      const preview = document.createElement('img');
+      preview.alt = 'Предпросмотр ДТФ-холста';
+      preview.style.cssText = 'display:block;max-width:100%;background:#e8ebf0';
+      const openPreview = action('Проверить макет', async () => {
+        const data = await api('/' + order.id + '/preview');
+        preview.src = 'data:image/png;base64,' + data;
+        card.append(preview);
+        if (administrator && !approval.isConnected) card.append(approval);
+      });
+      const approval = action('Одобрить и отправить', async () => {
+        if (!confirm('Отправить этот ДТФ-холст партнёру?')) return;
+        await api('/' + order.id + '/approve-dtf', post({}));
+        await refresh();
+      });
+      card.append(openPreview);
+    }
     if (job?.state === 'failed' && job.problem) {
       const problem = element('p', job.problem);
       problem.style.color = '#a51924';
@@ -179,7 +196,7 @@ function render() {
     order.files.forEach((file, index) => {
       const row = element('p', file.name + (order.direction === 'dtf' ? ' · копий: ' + file.copies : ''));
       card.append(row);
-      if (order.direction === 'dtf' && order.state === 'ready') {
+      if (order.direction === 'dtf' && order.state === 'ready' && !job) {
         card.append(action('Изменить копии', async () => {
           const value = prompt('Количество копий для ' + file.name, file.copies);
           if (value === null) return;

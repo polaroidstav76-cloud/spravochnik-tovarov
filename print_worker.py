@@ -1,5 +1,6 @@
 """Drain Cloudshop's print queue from a GitHub Actions runner."""
 
+import base64
 import json
 import os
 import smtplib
@@ -10,6 +11,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from print_transport import MailUncertain, YandexDisk, build_archive, send_link
+from print_dtf import DtfError, compose_dtf
 
 
 CHUNK_SIZE = 4 * 1024**2
@@ -83,25 +85,29 @@ def dispatch(db, disk, claimed):
     body = "Филиал: " + order["branch"]
     link = None
     try:
-        with tempfile.TemporaryDirectory() as work:
-            root = Path(work)
-            files = []
-            for index, file in enumerate(order["files"]):
-                target = root / str(index)
-                db.download(order, index, file["size"], target)
-                files.append((order["branch"], file["name"], target))
-            if order.get("direction") == "business":
-                attachments = business_attachments(files)
-                subject = "Клаудшоп · Визитки Мастерфото"
-                body += f"\nТираж: {order['quantity']} шт.\nСторон: {order['sides']}"
-            else:
-                archive = root / "order.zip"
-                build_archive(archive, files)
-                link = disk.archive_link(order["id"], archive)
+        if order.get("direction") == "dtf":
+            if not job.get("dtf_approved"):
+                with tempfile.TemporaryDirectory() as work:
+                    root = Path(work)
+                    files = []
+                    for index, file in enumerate(order["files"]):
+                        target = root / str(index)
+                        db.download(order, index, file["size"], target)
+                        files.append((file["name"], target, file["copies"]))
+                    canvas, preview = root / "DTF.png", root / "preview.png"
+                    compose_dtf(files, canvas, preview)
+                    disk.save_dtf(order["id"], canvas)
+                    db.update(job, state="review", problem=None, attempts=0,
+                              dtf_preview=base64.b64encode(preview.read_bytes()).decode("ascii"))
+                return
+            link = disk.publish_dtf(order["id"])
+            subject = "Клаудшоп · ДТФ-печать"
+        else:
+            link, attachments, subject, body = prepare_standard(db, disk, order, subject, body)
         send_link(sender=os.environ["YANDEX_SMTP_USER"], password=os.environ["YANDEX_SMTP_PASSWORD"],
                   recipient=job["recipient"], dispatch_id=order["id"], subject=subject,
                   body=body, link=link, before_data=lambda: db.before_data(job), attachments=attachments)
-    except InvalidPrintFile as error:
+    except (InvalidPrintFile, DtfError) as error:
         db.update(job, state="failed", problem=str(error))
     except MailUncertain:
         db.update(job, state="uncertain", problem="Проверьте письмо перед повтором")
@@ -111,6 +117,27 @@ def dispatch(db, disk, claimed):
                   problem=type(error).__name__, next_at=due.isoformat())
     else:
         db.update(job, state="sent", problem=None)
+
+
+def prepare_standard(db, disk, order, subject, body):
+    attachments = []
+    link = None
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        files = []
+        for index, file in enumerate(order["files"]):
+            target = root / str(index)
+            db.download(order, index, file["size"], target)
+            files.append((order["branch"], file["name"], target))
+        if order.get("direction") == "business":
+            attachments = business_attachments(files)
+            subject = "Клаудшоп · Визитки Мастерфото"
+            body += f"\nТираж: {order['quantity']} шт.\nСторон: {order['sides']}"
+        else:
+            archive = root / "order.zip"
+            build_archive(archive, files)
+            link = disk.archive_link(order["id"], archive)
+    return link, attachments, subject, body
 
 
 def main():
