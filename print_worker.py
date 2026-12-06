@@ -174,8 +174,10 @@ def dispatch(db, disk, claimed):
                     else:
                         layered=compose_dtf(files, canvas, preview, [file.get("source_dpi") for file in order["files"]])
                     artifacts={'png':db.artifact(job,'canvas.png',canvas)}
-                    if not any(file.get('finished_canvas') for file in order['files']):
+                    if not any(file.get('finished_canvas') for file in order['files']) and layered is not None:
                         artifacts['photoshop']=db.artifact(job,'canvas'+layered.suffix,layered)
+                    photoshop_error=canvas.with_suffix('.photoshop-error.txt')
+                    if photoshop_error.exists():artifacts['photoshop_error']=photoshop_error.read_text(encoding='utf-8')
                     db.update(job, phase="disk", progress=None)
                     disk.save_dtf(disk_id, canvas)
                     finished=any(file.get('replacement_for') for file in order['files'])

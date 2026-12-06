@@ -244,6 +244,7 @@ function render() {
         }));
         card.append(action('Вернуть текущий макет',async()=>{await api('/'+order.id+'/resume',post({revision:job.revision}));await refresh();}));
       }
+      if(job.artifact?.photoshop_error)card.append(element('p','Photoshop-макет: '+job.artifact.photoshop_error,'order-error'));
       for(const [kind,label] of [['png','Скачать PNG 300 dpi'],['photoshop','Скачать PSD/PSB со слоями']]) if(job.artifact?.[kind]) card.append(action(label,async()=>downloadArtifact(job.batch_root||order.id,kind,job.artifact[kind])));
 
     }

@@ -132,6 +132,11 @@ def compose_dtf(files, target, preview, overrides=None, valid=lambda: True, prog
             class Queue:
                 def batch_files(self,bid): return rows
                 def path(self,row): return row['path']
-            return export_psd(Queue(),'web',target)
+            try:
+                return export_psd(Queue(),'web',target)
+            except UserError as error:
+                # As in the bot, an oversized Photoshop download must not invalidate a valid PNG.
+                Path(target).with_suffix('.photoshop-error.txt').write_text(str(error),encoding='utf-8')
+                return None
     except UserError as error:
         raise DtfError(str(error)) from error

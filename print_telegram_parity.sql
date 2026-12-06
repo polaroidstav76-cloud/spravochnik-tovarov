@@ -140,7 +140,7 @@ create or replace function public.search_print_queue(p_query text default '',p_b
 begin
  if auth.uid() is null or not public.is_staff() then raise exception 'Требуется вход';end if;
  return coalesce((select jsonb_agg(row_data order by created desc,id desc) from(
- select o.created,o.id,to_jsonb(o)||jsonb_build_object('print_dispatch_jobs',case when j.order_id is null then null else (to_jsonb(j)-'recipient'-'manifest'-'lease'-'lease_until'-'dtf_preview'-'artifact')||jsonb_build_object('artifact',jsonb_strip_nulls(jsonb_build_object('png',j.artifact->'png','photoshop',j.artifact->'photoshop'))) end) row_data
+ select o.created,o.id,to_jsonb(o)||jsonb_build_object('print_dispatch_jobs',case when j.order_id is null then null else (to_jsonb(j)-'recipient'-'manifest'-'lease'-'lease_until'-'dtf_preview'-'artifact')||jsonb_build_object('artifact',jsonb_strip_nulls(jsonb_build_object('png',j.artifact->'png','photoshop',j.artifact->'photoshop','photoshop_error',j.artifact->'photoshop_error'))) end) row_data
  from public.print_reorders o left join public.print_dispatch_jobs j on j.order_id=o.id
  where (coalesce(p_query,'')='' or position(lower(left(p_query,200)) in lower(o.branch||' '||o.owner_name||' '||o.files::text||' '||o.id))>0)
  and (p_before is null or (o.created,o.id)<(p_before,coalesce(p_before_id,'')))
