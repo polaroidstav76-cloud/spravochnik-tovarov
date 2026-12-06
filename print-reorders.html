@@ -5,6 +5,13 @@
 <title>Клаудшоп · Перезаказы</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f5fa;color:#16233c;font:16px/1.5 system-ui,sans-serif}header{background:#142341;color:white;padding:18px max(24px,calc((100vw - 1100px)/2));font-weight:700;white-space:nowrap}main{max-width:1150px;margin:auto;padding:32px 24px}h1{font-size:clamp(2rem,5vw,3rem);margin:0 0 4px;letter-spacing:-.04em}h2{margin:0 0 16px;font-size:1.3rem}.muted,small{color:#4f5e74}.grid{display:grid;grid-template-columns:minmax(290px, .9fr) minmax(0,1.25fr);gap:20px;margin-top:24px;align-items:start}section{background:white;border:1px solid #dfe5ef;border-radius:16px;padding:22px}.field{display:grid;gap:5px;margin-bottom:14px;font-weight:600}input,select,button{font:inherit;border-radius:8px;min-width:0}input,select{padding:9px;border:1px solid #b8c5d8;width:100%;background:white;color:inherit}input[type=file]{background:#f4f7ff;border-style:dashed;padding:14px}button{background:#264ecb;color:white;border:0;padding:9px 14px;cursor:pointer;font-weight:650}button.secondary{background:#edf1fa;color:#243d76}button:disabled{opacity:.55;cursor:wait}article{padding:13px 0;border-top:1px solid #e1e7f0;overflow-wrap:anywhere}article p{margin:4px 0 8px}.state{font-size:.875rem;color:#305184;font-weight:650}details{margin-top:16px}progress{width:100%}.copy{display:flex;align-items:center;gap:8px;margin:8px 0;overflow-wrap:anywhere}.copy input{width:84px;margin-left:auto}@media(max-width:760px){.grid{grid-template-columns:1fr}main{padding:24px 14px}}
+article[data-partner]{border-inline-start:4px solid var(--partner);padding-inline-start:12px}
+[data-partner=wideformat]{--partner:#275ac6}
+[data-partner=dtf]{--partner:#813bbb}
+[data-partner=workshop]{--partner:#16805b}
+[data-partner=business]{--partner:#a95a15}
+article progress{accent-color:var(--partner)}
+#message.error{color:#a51924}
 </style>
 <header>Клаудшоп / Производство</header>
 <main>
@@ -65,7 +72,10 @@ let orders = [];
 let administrator = false;
 let dispatchSettings = [];
 let resumed = null;
-const message = text => { $('message').textContent = text; };
+const message = (text, error = false) => {
+  $('message').textContent = text;
+  $('message').classList.toggle('error', error);
+};
 
 async function api(path, options) {
   if (window.parent !== window && typeof window.parent.cloudshopPrintRequest === 'function') {
@@ -114,12 +124,13 @@ function action(label, run) {
 }
 function render() {
   const query = $('search').value.trim().toLocaleLowerCase('ru');
-  const matches = orders.filter(order => [order.branch, directions[order.direction][0],
+  const matches = orders.filter(order => order.state !== 'cancelled' && [order.branch, directions[order.direction][0],
     ...order.files.map(file => file.name)].some(value => value.toLocaleLowerCase('ru').includes(query)));
   $('orders').replaceChildren();
   if (!matches.length) $('orders').append(element('p', query ? 'Ничего не найдено.' : 'В очереди пока нет заказов.', 'muted'));
   for (const order of matches) {
     const card = document.createElement('article');
+    card.dataset.partner = order.direction;
     const state = {ready:'Макеты сохранены', uploading:'Загрузка не завершена', cancelled:'Отменён'};
     const job = order.print_dispatch_jobs;
     const dispatchState = {waiting:'Ожидает отправки',working:'Готовится архив',sending:'Передаётся почте',
@@ -127,6 +138,11 @@ function render() {
     card.append(element('strong', directions[order.direction][0] + ' · ' + order.branch),
       element('p', state[order.state] + ' · ' + order.id.slice(0, 8), 'state'));
     if (job) card.append(element('p', dispatchState[job.state], 'state'));
+    if (['working','sending'].includes(job?.state)) {
+      const indicator = document.createElement('progress');
+      indicator.setAttribute('aria-label', dispatchState[job.state]);
+      card.append(indicator);
+    }
     if (administrator && !job && order.state === 'ready' && dispatchSettings.some(s => s.direction === order.direction)) {
       card.append(action('Отправить сейчас', async () => {
         if (!confirm('Поставить заказ в очередь на отправку партнёру?')) return;
@@ -171,7 +187,12 @@ function render() {
     $('orders').append(card);
   }
 }
-async function refresh() { orders = await api(''); render(); }
+async function refresh() {
+  const next = await api('');
+  if (JSON.stringify(next) === JSON.stringify(orders) && $('orders').childElementCount) return;
+  orders = next;
+  render();
+}
 async function setupDispatch() {
   administrator = await api('/admin');
   if (!administrator) return;
@@ -258,7 +279,7 @@ $('form').onsubmit = async event => {
     fileFields();
     message('Макеты сохранены в очереди.');
   } catch (error) {
-    message(error.message + ' При прерванной загрузке её можно продолжить из очереди.');
+    message(error.message + ' Проверьте требования к файлам. Прерванную загрузку можно продолжить из очереди.', true);
   } finally {
     controls.forEach(control => {control.disabled = false;});
     progress.hidden = true;
@@ -273,6 +294,9 @@ async function initialize() {
     branches = await window.parent.cloudshopPrintRequest('/branches');
     document.querySelector('main > .muted').textContent = 'Приём и очередь макетов от филиалов.';
     await setupDispatch();
+    setInterval(() => {
+      if (document.visibilityState === 'visible') refresh().catch(() => {});
+    }, 4000);
     document.querySelector('.grid section:nth-child(2) > .muted').textContent = 'Макеты и очередь хранятся в закрытом хранилище Клаудшопа.';
   } else {
     const response = await fetch('/api/branches');
