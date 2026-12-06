@@ -1,5 +1,11 @@
 {
   "private": true,
-  "scripts": {"test:orders-stock": "node order-stock-fixes.cjs"},
-  "devDependencies": {"linkedom": "0.18.15"}
+  "scripts": {
+    "test:orders-stock": "node order-stock-fixes.cjs",
+    "test:print-parity": "node print-parity-db.cjs && node print-parity-ui.cjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.14",
+    "linkedom": "0.18.15"
+  }
 }

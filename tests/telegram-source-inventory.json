@@ -1,0 +1,918 @@
+{
+  "windows_commit": "45a369378b192342fd6f2f8add61082ecb9b25da",
+  "modules": [
+    {
+      "module": "app.py",
+      "classes": [
+        "App"
+      ],
+      "functions": [
+        "singleton",
+        "self_test",
+        "__init__",
+        "runtime_setup",
+        "queue_active",
+        "log",
+        "config",
+        "save_partial",
+        "save",
+        "check",
+        "start",
+        "stop",
+        "save_schedule",
+        "save_dtf_schedule",
+        "set_dtf_auto",
+        "send_dtf",
+        "confirm_dtf_test",
+        "pair_source",
+        "confirm_workshop_test",
+        "set_auto",
+        "pair",
+        "send",
+        "delete",
+        "uncertain",
+        "autostart",
+        "wizard_action",
+        "disk_oauth",
+        "check_bot",
+        "sample",
+        "confirm_test",
+        "export_report",
+        "save_alerts",
+        "history_link",
+        "help",
+        "refresh",
+        "close",
+        "exit_program",
+        "run",
+        "check",
+        "run",
+        "work",
+        "copy_owner",
+        "copy_staff",
+        "copy_responsible",
+        "check",
+        "show"
+      ]
+    },
+    {
+      "module": "background.py",
+      "classes": [],
+      "functions": [
+        "show_event",
+        "event_requested",
+        "task_script",
+        "configure_task"
+      ]
+    },
+    {
+      "module": "bot_features.py",
+      "classes": [
+        "BotFeatures"
+      ],
+      "functions": [
+        "__init__",
+        "snapshot",
+        "pending_ids",
+        "request",
+        "confirm",
+        "status",
+        "busy",
+        "file_lines",
+        "last_upload",
+        "undo",
+        "next_slot",
+        "broadcast_loop",
+        "broadcast",
+        "remind"
+      ]
+    },
+    {
+      "module": "bridge_client.py",
+      "classes": [
+        "BridgeClient"
+      ],
+      "functions": [
+        "__init__",
+        "request",
+        "pair"
+      ]
+    },
+    {
+      "module": "core.py",
+      "classes": [
+        "UserError",
+        "Queue"
+      ],
+      "functions": [
+        "safe_name",
+        "due_day",
+        "chunks",
+        "build_archive",
+        "__init__",
+        "setting",
+        "set_setting",
+        "join",
+        "user",
+        "add",
+        "accept_event",
+        "discard_rejected",
+        "set_copies",
+        "file",
+        "path",
+        "waiting",
+        "download_candidate",
+        "downloaded",
+        "download_failed",
+        "cancel",
+        "claim",
+        "claim_immediate",
+        "active_batch",
+        "batch",
+        "history",
+        "batch_files",
+        "transition",
+        "accept_smtp",
+        "pending_notifications",
+        "notice_done",
+        "finish_notice",
+        "mark_notified",
+        "reset_uncertain"
+      ]
+    },
+    {
+      "module": "create_native_package.py",
+      "classes": [],
+      "functions": []
+    },
+    {
+      "module": "diagnostics.py",
+      "classes": [],
+      "functions": []
+    },
+    {
+      "module": "dtf_layout.py",
+      "classes": [
+        "Print",
+        "Placement",
+        "Layout"
+      ],
+      "functions": [
+        "pixels",
+        "contains",
+        "pack",
+        "arrange",
+        "used_height",
+        "attempt"
+      ]
+    },
+    {
+      "module": "dtf_psd.py",
+      "classes": [],
+      "functions": [
+        "u32",
+        "packbits",
+        "export_psd"
+      ]
+    },
+    {
+      "module": "dtf_render.py",
+      "classes": [],
+      "functions": [
+        "psd_dpi",
+        "read_art",
+        "inspect_art",
+        "write_chunk",
+        "render_png",
+        "build_sheet"
+      ]
+    },
+    {
+      "module": "dtf_review.py",
+      "classes": [
+        "DtfReview"
+      ],
+      "functions": [
+        "validate_ready",
+        "make_preview",
+        "__init__",
+        "get",
+        "fingerprint",
+        "checked",
+        "artifact",
+        "prepare",
+        "buttons",
+        "show",
+        "tick",
+        "editing_for",
+        "callback",
+        "handle_document",
+        "receive",
+        "progress"
+      ]
+    },
+    {
+      "module": "failover.py",
+      "classes": [
+        "LeaseLost",
+        "RuntimeClient",
+        "GuardedMessage",
+        "GuardedClient",
+        "Failover"
+      ],
+      "functions": [
+        "__init__",
+        "request",
+        "__init__",
+        "__getattr__",
+        "edit",
+        "__init__",
+        "__getattr__",
+        "send_message",
+        "send_file",
+        "edit_message",
+        "__init__",
+        "active",
+        "check",
+        "tables",
+        "snapshot",
+        "adopt",
+        "apply_jobs",
+        "idle",
+        "call",
+        "flush",
+        "pulse",
+        "heartbeat",
+        "ingest",
+        "event",
+        "drain",
+        "claim_mail",
+        "mail_result",
+        "resolve_mail",
+        "ensure_artifact",
+        "respond",
+        "answer",
+        "edit"
+      ]
+    },
+    {
+      "module": "file_formats.py",
+      "classes": [],
+      "functions": [
+        "validate_content"
+      ]
+    },
+    {
+      "module": "handoff.py",
+      "classes": [
+        "Handoff"
+      ],
+      "functions": [
+        "normalize",
+        "__init__",
+        "authorized",
+        "targets",
+        "pause",
+        "list",
+        "check",
+        "take",
+        "finish",
+        "request_files",
+        "button",
+        "alert",
+        "show_list",
+        "show_taken",
+        "callback",
+        "notify",
+        "cleanup_links",
+        "file_loop"
+      ]
+    },
+    {
+      "module": "local_delivery.py",
+      "classes": [
+        "LocalDelivery"
+      ],
+      "functions": [
+        "__init__",
+        "process",
+        "status_loop",
+        "verify"
+      ]
+    },
+    {
+      "module": "mail_templates.py",
+      "classes": [],
+      "functions": [
+        "template",
+        "body",
+        "handle",
+        "callback"
+      ]
+    },
+    {
+      "module": "make_sample.py",
+      "classes": [],
+      "functions": [
+        "make"
+      ]
+    },
+    {
+      "module": "masterphoto.py",
+      "classes": [
+        "Masterphoto"
+      ],
+      "functions": [
+        "validate_card",
+        "__init__",
+        "current",
+        "files",
+        "prompt",
+        "quantities",
+        "handle",
+        "accept_documents",
+        "album",
+        "downloaded",
+        "callback",
+        "email",
+        "process"
+      ]
+    },
+    {
+      "module": "message_routing.py",
+      "classes": [
+        "MessageRouting"
+      ],
+      "functions": [
+        "__init__",
+        "choose",
+        "resolve",
+        "prompt",
+        "callback",
+        "show_pending",
+        "respond"
+      ]
+    },
+    {
+      "module": "monitoring.py",
+      "classes": [
+        "Monitoring"
+      ],
+      "functions": [
+        "__init__",
+        "targets",
+        "add",
+        "failure",
+        "check_delays",
+        "check_space",
+        "notify"
+      ]
+    },
+    {
+      "module": "progress_cards.py",
+      "classes": [
+        "ProgressCards"
+      ],
+      "functions": [
+        "__init__",
+        "update",
+        "_update",
+        "thread_callback",
+        "update"
+      ]
+    },
+    {
+      "module": "receiver.py",
+      "classes": [
+        "YandexRedirect",
+        "Receiver",
+        "ReceiverApp"
+      ],
+      "functions": [
+        "desktop_path",
+        "trusted_yandex",
+        "download_original",
+        "redirect_request",
+        "__init__",
+        "receive",
+        "pending_acknowledgments",
+        "retry_acks",
+        "__init__",
+        "log",
+        "pair",
+        "choose",
+        "start",
+        "stop",
+        "open_folder",
+        "autostart",
+        "refresh",
+        "close",
+        "work",
+        "run"
+      ]
+    },
+    {
+      "module": "retry_policy.py",
+      "classes": [
+        "RetryPolicy"
+      ],
+      "functions": [
+        "__init__",
+        "count",
+        "allowed",
+        "started",
+        "proof_only",
+        "failed",
+        "resume"
+      ]
+    },
+    {
+      "module": "schedule_slots.py",
+      "classes": [],
+      "functions": [
+        "parse_times",
+        "times"
+      ]
+    },
+    {
+      "module": "services.py",
+      "classes": [
+        "Settings",
+        "RemoteMissing",
+        "DiskHTTPError",
+        "UploadReader",
+        "Disk",
+        "Blob"
+      ],
+      "functions": [
+        "private_directory",
+        "protect",
+        "smtp_connect",
+        "email_for",
+        "check_dedicated_bot",
+        "__init__",
+        "load",
+        "save",
+        "__init__",
+        "__init__",
+        "__iter__",
+        "__init__",
+        "request",
+        "check",
+        "remove_generated",
+        "revoke_generated",
+        "upload",
+        "public_link"
+      ]
+    },
+    {
+      "module": "test_background.py",
+      "classes": [
+        "BackgroundTests"
+      ],
+      "functions": [
+        "test_command_uses_same_user_profile_and_no_secrets_or_shell_paths",
+        "test_disabling_unregisters_and_does_not_delete_credentials",
+        "test_powershell_syntax_without_registering_a_task",
+        "test_stop_during_initial_connection_cannot_start_bot_later",
+        "test_stop_old_script_syntax",
+        "check"
+      ]
+    },
+    {
+      "module": "test_bot_upgrade.py",
+      "classes": [
+        "Upgrade",
+        "Card",
+        "Client",
+        "Card",
+        "Client"
+      ],
+      "functions": [
+        "setUp",
+        "tearDown",
+        "add",
+        "test_formats_rejected_before_queued_and_workshop_any",
+        "test_duplicate_dtf_names_and_default_one_copy",
+        "test_content_is_not_extension",
+        "test_psd_composite_dpi_and_alpha",
+        "test_invalid_download_removed_without_staff_deletion",
+        "test_progress_card_is_edited_not_spammed",
+        "test_vpn_slots_follow_days_time_queue_and_no_manual",
+        "run",
+        "edit",
+        "send_message",
+        "download_media",
+        "edit",
+        "send_message"
+      ]
+    },
+    {
+      "module": "test_direction_isolation.py",
+      "classes": [
+        "DirectionIsolation"
+      ],
+      "functions": [
+        "setUp",
+        "tearDown",
+        "event",
+        "test_other_directions_never_intercepted_by_pending_dtf",
+        "test_dtf_replacement_still_handled_in_dtf",
+        "test_review_defensively_refuses_non_dtf_direction"
+      ]
+    },
+    {
+      "module": "test_disk_publication.py",
+      "classes": [
+        "DiskPublication",
+        "Response"
+      ],
+      "functions": [
+        "test_waits_for_public_url_without_republishing",
+        "test_temporary_errors_and_unpublished_metadata_recover",
+        "test_permission_error_not_retried",
+        "test_bounded_wait_keeps_actionable_error",
+        "test_rejects_invalid_link",
+        "test_real_upload_publishes_once_and_checks_integrity_before_link",
+        "request",
+        "request",
+        "__enter__",
+        "__exit__"
+      ]
+    },
+    {
+      "module": "test_dispatch.py",
+      "classes": [
+        "TestDispatch",
+        "FakeDisk",
+        "FakeDisk",
+        "FakeSMTP",
+        "FakeDisk",
+        "FakeSMTP",
+        "FakeTelegram",
+        "Event",
+        "Event",
+        "Value"
+      ],
+      "functions": [
+        "setUp",
+        "tearDown",
+        "file",
+        "test_owner_connection_replies_without_changing_code",
+        "test_cutoff_and_duplicates",
+        "test_names_and_unchanged_archives",
+        "test_partner_package_hides_branches_and_has_no_attachments",
+        "test_cancel_rebuilds_same_snapshot",
+        "test_send_boundary_and_crash",
+        "test_duplicate_names_rejected_until_order_completed",
+        "test_duplicate_add_is_atomic_between_two_staff",
+        "test_send_confirmation_expires_and_detects_changed_queue",
+        "test_confirmation_timeout_does_not_send",
+        "test_queue_changes_never_broadcast",
+        "test_manual_claim_stops_retries_and_is_single_operator",
+        "test_manual_delete_invalidates_link_and_old_buttons",
+        "test_manual_originals_without_disk_and_no_automatic_email",
+        "test_delay_alerts_only_for_active_download_or_started_order",
+        "test_operator_alerts_require_separate_role_and_retry_after_offline",
+        "test_disk_space_warning_once_per_low_space_episode",
+        "test_responsible_join_does_not_change_owner_and_history_survives",
+        "test_custom_schedule_days_time_and_late_arrivals",
+        "test_retry_is_one_minute_and_persists_restart",
+        "test_empty_and_after_cutoff",
+        "test_tampering_stops_send",
+        "test_delete_while_upload_prevents_email",
+        "test_smtp_ambiguity_does_not_auto_retry",
+        "test_success_and_notification_deduplication",
+        "test_telegram_buttons_and_names_only",
+        "test_direction_queues_do_not_mix",
+        "test_dtf_direction_is_enabled_and_has_copy_button",
+        "test_test_mode_and_configuration_generation",
+        "test_changed_recipient_pauses_pending_batch",
+        "test_partial_settings_and_oauth_url_normalization",
+        "test_500_mib_original",
+        "add",
+        "send_file",
+        "check",
+        "__init__",
+        "remove_generated",
+        "upload",
+        "__init__",
+        "remove_generated",
+        "upload",
+        "send_message",
+        "close",
+        "__init__",
+        "remove_generated",
+        "upload",
+        "send_message",
+        "close",
+        "send_message",
+        "__init__",
+        "respond",
+        "__init__",
+        "respond",
+        "__init__",
+        "get"
+      ]
+    },
+    {
+      "module": "test_dispatch15.py",
+      "classes": [
+        "Dispatch15"
+      ],
+      "functions": [
+        "setUp",
+        "tearDown",
+        "event",
+        "doc",
+        "test_album_limits_reject_entire_set_and_one_plus_one",
+        "test_owner_templates_distinct_literal_and_link_preserved",
+        "test_multiple_cutoffs_and_empty_schedule_publication",
+        "test_retry_ten_actual_failures_paused_and_owner_notice_once"
+      ]
+    },
+    {
+      "module": "test_dtf.py",
+      "classes": [
+        "TestDTF"
+      ],
+      "functions": [
+        "setUp",
+        "tearDown",
+        "source",
+        "test_dpi_defines_physical_size_and_missing_dpi_rejected",
+        "test_one_copy_default_and_only_author_or_owner_can_edit",
+        "test_separate_schedule_mon_thu_and_editable",
+        "test_copy_edit_invalidates_send_confirmation",
+        "test_streaming_png_preserves_rgba_and_dpi",
+        "test_embedded_rgb_profile_and_alpha_are_supported",
+        "test_build_actual_sheet_copies_full_width_and_link_only_mail",
+        "test_full_working_width_55_cm_fits_without_rescaling",
+        "test_changed_source_prevents_sheet_build",
+        "test_dtf_uses_own_test_confirmation_generation",
+        "test_two_directions_use_different_recipients"
+      ]
+    },
+    {
+      "module": "test_dtf_layout.py",
+      "classes": [
+        "TestDTFLayout"
+      ],
+      "functions": [
+        "assert_geometry",
+        "test_fixed_width_and_all_copies_without_distortion",
+        "test_small_order_uses_width_before_growing_occupied_height",
+        "test_three_mixed_portrait_landscape_prints_use_one_short_row",
+        "test_shorter_sheet_wins_over_larger_gap",
+        "test_single_landscape_uses_short_side_but_keeps_minimum_sheet_length",
+        "test_extends_height_and_preserves_margins",
+        "test_rejects_artwork_wider_than_sheet_in_both_orientations",
+        "test_can_rotate_without_resizing"
+      ]
+    },
+    {
+      "module": "test_dtf_psd.py",
+      "classes": [
+        "LayeredExport"
+      ],
+      "functions": [
+        "test_real_psd_layers_positions_rotation_and_composite",
+        "test_long_canvas_uses_psb_without_changing_size"
+      ]
+    },
+    {
+      "module": "test_dtf_review.py",
+      "classes": [
+        "DtfProof",
+        "Disk"
+      ],
+      "functions": [
+        "setUpClass",
+        "tearDownClass",
+        "setUp",
+        "tearDown",
+        "download",
+        "event",
+        "incoming",
+        "test_five_minutes_start_after_delivered_preview_and_survive_restart",
+        "test_preview_failure_does_not_start_timer",
+        "test_edit_pauses_timer_locks_editor_and_resume_gives_new_five_minutes",
+        "test_ready_file_is_preserved_not_repacked_and_not_readded_on_replay",
+        "test_invalid_replacement_does_not_enter_print_queue_and_stays_paused",
+        "test_cancelled_order_rejects_stale_preview",
+        "test_ready_png_validation",
+        "test_original_proof_phase_never_sends_mail",
+        "__init__",
+        "upload"
+      ]
+    },
+    {
+      "module": "test_failover.py",
+      "classes": [
+        "FailoverTests",
+        "Disk"
+      ],
+      "functions": [
+        "setUp",
+        "tearDown",
+        "temp",
+        "worker",
+        "test_snapshot_restores_and_never_copies_credentials_or_local_autostart",
+        "test_guard_does_not_send_without_confirmed_lease",
+        "test_upload_chunks_are_bounded_and_bytes_unchanged",
+        "test_invalid_remote_cache_not_reused",
+        "test_mail_login_retry_reuses_verified_disk_file",
+        "test_snapshot_queues_missing_originals_for_takeover",
+        "check",
+        "run",
+        "__init__",
+        "upload",
+        "request",
+        "public_link"
+      ]
+    },
+    {
+      "module": "test_immediate.py",
+      "classes": [
+        "TestImmediate",
+        "Disk",
+        "Disk",
+        "Client"
+      ],
+      "functions": [
+        "setUp",
+        "tearDown",
+        "file",
+        "test_workshop_claims_one_ready_file_immediately_without_archive",
+        "test_local_registration_is_idempotent_and_no_smtp_or_premature_success",
+        "job",
+        "receiver",
+        "test_receiver_writes_original_and_acknowledges_only_after_save",
+        "test_receiver_does_not_overwrite_previous_file_with_same_name",
+        "test_corrupt_or_partial_download_does_not_report_success",
+        "test_lost_ack_is_retried_without_redownload",
+        "test_restart_after_atomic_rename_recovers_same_job",
+        "ack",
+        "download",
+        "ack",
+        "must_not_download",
+        "__init__",
+        "upload",
+        "remove_generated",
+        "__init__",
+        "upload",
+        "__init__",
+        "request"
+      ]
+    },
+    {
+      "module": "test_masterphoto.py",
+      "classes": [
+        "Cards"
+      ],
+      "functions": [
+        "setUp",
+        "tearDown",
+        "event",
+        "upload",
+        "callback",
+        "test_two_sides_isolated_and_quantity_once_attachments_original",
+        "test_validation",
+        "test_bad_quantity_and_missing_recipient_stay_pending"
+      ]
+    },
+    {
+      "module": "test_message_routing.py",
+      "classes": [
+        "UploadRouting"
+      ],
+      "functions": [
+        "setUp",
+        "tearDown",
+        "choice",
+        "doc",
+        "test_three_wide_files_stay_wide_while_dtf_uploads_and_after_restart",
+        "test_delayed_older_message_uses_menu_at_original_message_position",
+        "test_callback_choice_is_current_but_does_not_redirect_old_album",
+        "test_masterphoto_album_stays_masterphoto_after_menu_switch",
+        "test_entire_album_received_after_switch_is_held_then_routed_explicitly",
+        "test_held_upload_reappears_on_menu_after_restart"
+      ]
+    },
+    {
+      "module": "test_reliability.py",
+      "classes": [
+        "Reliability"
+      ],
+      "functions": [
+        "setUp",
+        "tearDown",
+        "test_replayed_and_concurrent_message_is_processed_once",
+        "test_callback_replay_only_answers_without_second_action",
+        "test_rejected_file_removed_and_id_never_reused",
+        "test_progress_parallel_calls_send_one_card",
+        "test_dtf_callback_routes_without_selected_direction",
+        "test_main_keyboard_has_two_buttons_per_row_max_five",
+        "run",
+        "run",
+        "send",
+        "run"
+      ]
+    },
+    {
+      "module": "test_schedule_notices.py",
+      "classes": [
+        "ScheduleNotices"
+      ],
+      "functions": [
+        "setUp",
+        "tearDown",
+        "tick",
+        "add",
+        "test_empty_queue_all_staff_once_and_restart",
+        "test_retry_only_undelivered_user",
+        "test_edited_time_days_disabled_and_dtf",
+        "test_no_reminder_after_slot_and_late_start_actual_minutes",
+        "test_next_slot_after_midnight",
+        "test_undo_only_own_unclaimed_and_newest",
+        "test_two_confirmations_do_not_duplicate_order",
+        "test_names_branch_dtf_copies_and_snapshot_updates"
+      ]
+    },
+    {
+      "module": "transfer_cache.py",
+      "classes": [
+        "TransferCache"
+      ],
+      "functions": [
+        "__init__",
+        "fingerprint",
+        "get",
+        "save",
+        "reuse"
+      ]
+    },
+    {
+      "module": "vpn_reminder.py",
+      "classes": [
+        "VpnReminder"
+      ],
+      "functions": [
+        "__init__",
+        "slots",
+        "run"
+      ]
+    },
+    {
+      "module": "wizard.py",
+      "classes": [
+        "Wizard"
+      ],
+      "functions": [
+        "__init__",
+        "selected",
+        "move",
+        "show"
+      ]
+    },
+    {
+      "module": "worker.py",
+      "classes": [
+        "Worker"
+      ],
+      "functions": [
+        "__init__",
+        "active",
+        "begin_smtp",
+        "end_smtp",
+        "stop",
+        "direction",
+        "choose",
+        "message_direction",
+        "reply",
+        "on_message",
+        "process_message",
+        "on_album",
+        "process_album",
+        "_on_message",
+        "recipient",
+        "copies_menu",
+        "delete_menu",
+        "on_callback",
+        "process_callback",
+        "_on_callback",
+        "download_loop",
+        "process_batch",
+        "notify",
+        "schedule_loop",
+        "watch_loop",
+        "run",
+        "keys",
+        "key",
+        "progress",
+        "checksum",
+        "verify_original"
+      ]
+    }
+  ]
+}

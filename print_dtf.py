@@ -98,46 +98,40 @@ def layout(items, gap):
     return bottom - gap + MARGIN, placed
 
 
-def compose_dtf(files, target, preview, overrides=None):
-    items = []
-    if not files or sum(count for _, _, count in files) > 5000:
-        raise DtfError("Разделите заказ ДТФ. Допустимо от 1 до 5000 копий.")
-    for index, (name, path, count) in enumerate(files):
-        if not isinstance(count, int) or not 1 <= count <= 5000:
-            raise DtfError(f"{name}: проверьте число копий.")
-        items.extend([inspect_image(path, name, overrides[index] if overrides else None)] * count)
-    candidates = (
-        (height, -gap, placed) for gap in (59, 118, 177, 236)
-        for ordered in (items, sorted(items, key=lambda art: max(art.width, art.height), reverse=True))
-        for height, placed in (layout(ordered, gap),)
-    )
-    occupied, _, placements = min(candidates, key=lambda item: item[:2])
-    output_height = max(MIN_HEIGHT, occupied)
-    if WIDTH * output_height > MAX_CANVAS_PIXELS:
-        raise DtfError("Холст слишком длинный. Разделите заказ ДТФ на несколько заказов.")
-    with Image.new("RGBA", (WIDTH, output_height)) as canvas:
-        previous = None
-        artwork = None
-        try:
-            for art, x, y, rotate in placements:
-                if art.path != previous:
-                    if artwork is not None:
-                        artwork.close()
-                    with Image.open(art.path) as source:
-                        artwork = source.convert("RGBA")
-                    if artwork.size != (art.width, art.height):
-                        resized = artwork.resize((art.width, art.height), Image.Resampling.LANCZOS)
-                        artwork.close()
-                        artwork = resized
-                    previous = art.path
-                if rotate:
-                    with artwork.transpose(Image.Transpose.ROTATE_90) as rotated:
-                        canvas.paste(rotated, (x, y))
-                else:
-                    canvas.paste(artwork, (x, y))
-            canvas.save(target, format="PNG", dpi=(DPI, DPI))
-            canvas.thumbnail((720, 1320))
-            canvas.save(preview, format="PNG")
-        finally:
-            if artwork is not None:
-                artwork.close()
+def compose_dtf(files, target, preview, overrides=None, valid=lambda: True, progress=None):
+    """Use exactly Telegram v0.17 nesting, streaming renderer and layered export."""
+    import json
+    import tempfile
+    from pathlib import Path
+    from dataclasses import asdict
+    from print_bot.core import UserError
+    from print_bot.dtf_layout import Print, arrange
+    from print_bot.dtf_render import inspect_art, render_png
+    from print_bot.dtf_psd import export_psd
+    if not files or any(type(count) is not int or count < 1 for _, _, count in files) or sum(count for _, _, count in files)>5000:
+        raise DtfError("Допустимо от 1 до 5000 копий ДТФ.")
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            items, sources, rows = [], {}, []
+            for index, (name, source, count) in enumerate(files):
+                source=Path(source)
+                override=overrides[index] if overrides else None
+                if override is not None:
+                    if type(override) is not int or not 36<=override<=2400: raise DtfError("Проверьте исходный DPI.")
+                    normalized=Path(work)/f'{index}.png'
+                    with Image.open(source) as image: image.save(normalized,format="PNG",dpi=(override,override))
+                    source=normalized
+                info=inspect_art(source)
+                rows.append({'id':index,'name':name,'copies':count,'path':source})
+                for copy in range(count):
+                    key=f'{index}:{copy}';items.append(Print(key,info['width'],info['height']));sources[key]=source
+            layout=arrange(items,56,50)
+            render_png(target,layout,sources,valid=valid,progress=progress)
+            Path(target).with_suffix('.layout.json').write_text(json.dumps(asdict(layout)))
+            Path(preview).write_bytes(Path(target).with_suffix('.preview.png').read_bytes())
+            class Queue:
+                def batch_files(self,bid): return rows
+                def path(self,row): return row['path']
+            return export_psd(Queue(),'web',target)
+    except UserError as error:
+        raise DtfError(str(error)) from error

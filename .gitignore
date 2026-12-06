@@ -6,3 +6,8 @@ dist/
 
 # Private financial seed; monthly figures are stored in Supabase.
 /historical_revenue_import_private.sql
+
+__pycache__/
+*.pyc
+tests/node_modules/
+.qa*

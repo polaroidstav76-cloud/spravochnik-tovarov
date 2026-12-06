@@ -36,6 +36,7 @@ def build_archive(target, files):
     entries = set()
     with ZipFile(target, mode="w", compression=ZIP_STORED, allowZip64=True) as archive:
         for branch, name, source in files:
+            branch = re.sub(r"[/\\:\x00-\x1f]", "-", str(branch)).strip(" .") or "Филиал"
             for component in (branch, name):
                 if not component or component in {".", ".."} or re.search(r"[/\\:\x00-\x1f]", component):
                     raise ValueError("Недопустимое имя файла или филиала.")
@@ -63,6 +64,7 @@ class YandexDisk:
             raise ValueError("Укажите доступ к Яндекс Диску и имя папки.")
         self.token = token
         self.folder = folder
+        self.progress = None
         self.opener = build_opener(NoRedirect())
 
     def request(self, method, suffix="", **params):
@@ -91,16 +93,22 @@ class YandexDisk:
             if error.status != 409 or (self.resource(path) or {}).get("type") != "dir":
                 raise
 
-    @staticmethod
-    def upload(href, archive, size, content_type="application/zip"):
+    def upload(self, href, archive, size, content_type="application/zip"):
         url = urlsplit(href)
         if url.scheme != "https" or not url.hostname or url.username or url.password:
             raise ValueError("Яндекс Диск вернул неверный адрес загрузки.")
         connection = http.client.HTTPSConnection(url.hostname, port=url.port, timeout=120)
         try:
             target = url.path + ("?" + url.query if url.query else "")
+            if self.progress:self.progress(0,size)
             with archive.open("rb") as stream:
-                connection.request("PUT", target, body=stream, headers={
+                def blocks():
+                    sent=0
+                    while chunk:=stream.read(1024*1024):
+                        yield chunk
+                        sent+=len(chunk)
+                        if self.progress:self.progress(sent,size)
+                connection.request("PUT", target, body=blocks(), headers={
                     "Content-Length": str(size),
                     "Content-Type": content_type,
                 })
@@ -133,6 +141,23 @@ class YandexDisk:
         link = saved.get("public_url")
         if not link or urlsplit(link).scheme != "https":
             raise RuntimeError("Яндекс Диск ещё не выдал ссылку.")
+        return link
+
+    def original_link(self, dispatch_id, name, original):
+        # Reuse the same integrity-checked publication without wrapping the document in ZIP.
+        path=f"disk:/{self.folder}/{dispatch_id}-{name}"
+        if '/' in name or '\\' in name or not re.fullmatch(r"[a-f0-9]{32}",dispatch_id):raise ValueError('Недопустимое имя файла.')
+        size=original.stat().st_size
+        with original.open('rb') as stream:digest=hashlib.file_digest(stream,'sha256').hexdigest()
+        self.ensure_folder();saved=self.resource(path)
+        if saved is None:
+            self.upload(self.request('GET','/upload',path=path,overwrite='false')['href'],original,size,'application/octet-stream')
+            saved=self.resource(path)
+        if not saved or saved.get('size')!=size or saved.get('sha256')!=digest:raise RuntimeError('Диск не подтвердил целостность оригинала.')
+        if not saved.get('public_url'):
+            self.request('PUT','/publish',path=path);saved=self.resource(path) or {}
+        link=saved.get('public_url')
+        if not link or urlsplit(link).scheme!='https':raise RuntimeError('Диск ещё не выдал ссылку на оригинал.')
         return link
 
     def dtf_path(self, dispatch_id):

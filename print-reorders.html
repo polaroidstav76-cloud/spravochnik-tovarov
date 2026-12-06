@@ -28,7 +28,7 @@ article progress{accent-color:var(--partner)}
       <fieldset id="dispatch-days"><legend>Дни отправки</legend></fieldset>
       <label class="field">Время по Москве через запятую <input id="dispatch-hours" placeholder="12:00, 18:00"></label>
       <label><input id="dispatch-enabled" type="checkbox" style="width:auto"> Отправлять по расписанию</label>
-      <button>Сохранить настройки</button>
+      <label class="field">Текст письма <textarea id="dispatch-letter" maxlength="3000" rows="7" style="font:inherit;width:100%"></textarea><small>Подстановки: {link}, {composition}, {quantity}, {sides}. Состав подставляется только для широкоформата. Недостающая ссылка добавляется автоматически.</small></label><button>Сохранить настройки</button>
       <p id="dispatch-message" role="status"></p>
     </form>
   </details>
@@ -47,22 +47,22 @@ article progress{accent-color:var(--partner)}
           <label class="field">Стороны <select id="sides"><option value="1">Односторонние</option><option value="2">Двусторонние</option></select></label>
           <label class="field">Тираж <select id="quantity"><option>110</option><option>310</option><option>510</option><option>1010</option></select></label>
         </div>
-        <label class="field">Макеты <input id="files" type="file" multiple required><small id="hint"></small></label>
+        <label class="field">Макеты <input id="files" type="file" multiple><small id="hint"></small></label>
         <div id="copies"></div>
         <label id="finished-canvas-label" hidden><input id="finished-canvas" type="checkbox" style="width:auto"> Загрузить готовый ДТФ-холст без перераскладки</label>
         <progress id="progress" max="1" value="0" hidden></progress>
         <button id="submit">Сохранить заказ</button>
         <p id="message" role="status"></p>
       </form>
-      <details><summary>Правила загрузки</summary><p>Выберите направление до загрузки. Для двусторонних визиток добавьте сначала лицевую сторону, затем оборот. Для ДТФ укажите число копий каждого файла.</p></details>
+      <details><summary>Правила загрузки</summary><p>Выберите направление до загрузки. Для двусторонних визиток добавьте сначала лицевую сторону, затем оборот. Для ДТФ по умолчанию одна копия; меняйте количество только при необходимости.</p></details>
     </section>
     <section>
-      <h2>Очередь</h2>
+      <h2>Очередь</h2><p id="next-slots" class="state"></p>
       <p class="muted">Макеты и очередь хранятся на компьютере, где запущена форма.</p>
       <label class="field">Поиск по имени файла или филиалу <input id="search" type="search"></label>
-      <div id="orders" aria-live="polite"></div>
+      <button id="undo-upload" type="button" class="secondary">Отменить мою последнюю загрузку</button><div id="orders" aria-live="polite"></div>
       <p id="queue-error" role="alert" hidden></p>
-      <div id="dispatch-history"></div>
+      <div id="dispatch-history"></div><button id="more-orders" class="secondary" type="button">Показать ещё</button>
     </section>
   </div>
 </main>
@@ -78,7 +78,11 @@ let orders = [];
 const previewCache = new Map();
 let administrator = false;
 let dispatchSettings = [];
+let schedules=[];
 let resumed = null;
+let replacement = null;
+let currentUser=null;
+let selectedFiles=[];
 const message = (text, error = false) => {
   $('message').textContent = text;
   $('message').classList.toggle('error', error);
@@ -108,9 +112,12 @@ function fileFields() {
   $('hint').textContent = directions[direction][2];
   $('files').accept = directions[direction][1];
   $('business').hidden = direction !== 'business';
+  $('quantity').disabled=direction==='business'&&selectedFiles.length!==Number($('sides').value);
+  if(direction==='business')$('submit').disabled=selectedFiles.length!==Number($('sides').value);
   $('copies').replaceChildren();
-  [...$('files').files].forEach((file, index) => {
-    const label = element('label', file.name, 'copy');
+  selectedFiles.forEach((file, index) => {
+    const label = element('div', (direction==='business'?(index?'Оборот: ':'Лицевая сторона: '):'')+file.name, 'copy');
+    const remove=element('button','Убрать','secondary');remove.type='button';remove.onclick=()=>{selectedFiles.splice(index,1);$('files').value='';fileFields();};label.append(remove);
     if (direction === 'dtf') {
       const input = document.createElement('input');
       Object.assign(input, {type: 'number', min: 1, max: 10000, required: true, value: resumed?.files[index]?.copies ?? 1});
@@ -145,7 +152,7 @@ function action(label, run) {
 }
 function render() {
   const query = $('search').value.trim().toLocaleLowerCase('ru');
-  const matches = orders.filter(order => order.state !== 'cancelled' && order.print_dispatch_jobs?.state !== 'sent' && [order.branch, directions[order.direction][0],
+  const matches = orders.filter(order => order.state !== 'cancelled' && order.print_dispatch_jobs?.state !== 'sent' && [order.branch, order.owner_name??'', order.id, directions[order.direction][0],
     ...order.files.map(file => file.name)].some(value => value.toLocaleLowerCase('ru').includes(query)));
   $('orders').replaceChildren();
   const history = $('dispatch-history');
@@ -167,24 +174,38 @@ function render() {
     }
     history.append(details);
   }
+  const now=new Date();
+  const next=[];
+  for(const setting of schedules.filter(s=>s.enabled&&['wideformat','dtf'].includes(s.direction))){
+    const msk=new Date(now.getTime()+3*3600000);let due=null;
+    for(let d=0;d<8;d++)for(const time of setting.hours){
+      const day=new Date(Date.UTC(msk.getUTCFullYear(),msk.getUTCMonth(),msk.getUTCDate()+d));
+      if(!setting.days.includes((day.getUTCDay()+6)%7+1))continue;
+      const [h,m]=time.split(':').map(Number);const candidate=new Date(day.getTime()+(h-3)*3600000+m*60000);
+      if(candidate>now&&(!due||candidate<due))due=candidate;
+    }
+    if(due)next.push(directions[setting.direction][0]+': '+due.toLocaleString('ru',{timeZone:'Europe/Moscow'})+' МСК');
+  }
+  $('next-slots').textContent=next.length?'Ближайшая отправка · '+next.join(' · '):'Широкоформат и ДТФ: расписание не включено. Мастерская и визитки отправляются после проверки.';
   if (!matches.length) $('orders').append(element('p', query ? 'Ничего не найдено.' : 'В очереди пока нет заказов.', 'muted'));
   for (const order of matches) {
     const card = document.createElement('article');
     card.dataset.partner = order.direction;
-    const state = {ready:'Макеты сохранены', uploading:'Загрузка не завершена', cancelled:'Отменён'};
+    const state = {ready:'Файлы проверены',validating:'Файлы получены, проверяем содержимое и размеры',rejected:'Файл отклонён', uploading:'Загрузка не завершена', cancelled:'Отменён'};
     const job = order.print_dispatch_jobs;
-    const dispatchState = {waiting:'Заказ в очереди',working:order.direction === 'dtf' ? 'Подготавливается ДТФ-холст' : 'Готовится архив',review:'ДТФ-холст ждёт проверки',sending:'Передаётся почте',
+    const dispatchState = {waiting:'Заказ в очереди',working:order.direction === 'dtf' ? 'Подготавливается ДТФ-холст' : 'Готовится архив',review:'ДТФ-холст ждёт проверки',editing:'ДТФ исправляется — автоматическая отправка остановлена',invalidated:'Состав изменён, требуется пересборка',sending:'Передаётся почте',
       sent:'Почта приняла письмо',uncertain:'Проверьте результат вручную',failed:'Отправка остановлена'};
-    card.append(element('strong', directions[order.direction][0] + ' · ' + order.branch),
+    card.append(element('strong', directions[order.direction][0] + ' · ' + order.branch + (order.owner_name?' · '+order.owner_name:'')),
       element('p', state[order.state] + ' · ' + order.id.slice(0, 8), 'state'));
-    if (job) card.append(element('p', dispatchState[job.state], 'state'));
-    if (job?.state === 'review') {
+    if (job) card.append(element('p', job.kind==='validate'?'Проверяем формат, целостность и размеры файла':dispatchState[job.state], 'state'));
+    if (order.validation_problem) card.append(element('p',order.validation_problem,'order-error'));
+    if (['review','editing'].includes(job?.state)) {
       const preview = document.createElement('img');
       preview.alt = 'Предпросмотр ДТФ-холста';
       preview.style.cssText = 'display:block;max-width:100%;background:#e8ebf0';
       const approval = action('Одобрить и отправить', async () => {
         if (!confirm('Отправить этот ДТФ-холст партнёру?')) return;
-        await api('/' + order.id + '/approve-dtf', post({}));
+        await api('/' + order.id + '/approve-dtf', post({revision:job.revision}));
         await refresh();
       });
       const previewStatus = element('p', 'Загружается предпросмотр', 'state');
@@ -195,23 +216,39 @@ function render() {
         previewProgress.hidden = false;
         previewStatus.textContent = 'Загружается предпросмотр';
         try {
-          if (!previewCache.has(order.id)) previewCache.set(order.id, api('/' + order.id + '/preview'));
-          const data = await previewCache.get(order.id);
+          const previewKey=(job.batch_root||order.id)+':'+job.revision;
+          if (!previewCache.has(previewKey)){if(previewCache.size>=4)previewCache.delete(previewCache.keys().next().value);previewCache.set(previewKey, api('/' + (job.batch_root||order.id) + '/preview'));}
+          const data = await previewCache.get(previewKey);
           if (!data) throw new Error('Предпросмотр недоступен.');
           preview.src = 'data:image/png;base64,' + data;
           await preview.decode();
           previewStatus.replaceWith(preview);
-          if (administrator && !approval.isConnected) preview.after(approval);
+          if (job.state==='review' && !approval.isConnected) preview.after(approval);
         } catch (error) {
-          previewCache.delete(order.id);
+          previewCache.delete((job.batch_root||order.id)+':'+job.revision);
           previewStatus.replaceChildren(element('span', 'Не удалось открыть холст. ' + error.message, 'order-error'), ' ', action('Повторить загрузку предпросмотра', showPreview));
         } finally {
           previewProgress.hidden = true;
         }
       };
       showPreview();
-      if (administrator) card.append(element('small', ' Для замены отмените этот заказ и загрузите исправленный PNG с отметкой «Готовый ДТФ-холст».'));
+      if(job.state==='review') {
+        card.append(element('p','Автоотправка через 5 минут после готовности предпросмотра: '+new Date(job.review_until).toLocaleTimeString('ru',{timeZone:'Europe/Moscow'})+' МСК.'));
+        card.append(action('Исправить макет',async()=>{await api('/'+order.id+'/edit',post({revision:job.revision}));await refresh();}));
+      } else {
+        card.append(element('p','Откройте PSD/PSB в Photoshop 2021. Сохраните исправленный прозрачный PNG: 56 см, длина от 50 см, 300 dpi. После проверки файл уйдёт без новой раскладки.'));
+        card.append(action('Загрузить исправленный PNG',async()=>{
+          replacement={id:job.batch_root||order.id,revision:job.revision};resumed=null;
+          $('direction').value='dtf';$('branch').value=order.branch;$('files').value='';selectedFiles=[];$('finished-canvas').checked=true;fileFields();
+          message('Исправление заказа '+order.id.slice(0,8)+'. Выберите один готовый прозрачный PNG.');$('files').focus();
+        }));
+        card.append(action('Вернуть текущий макет',async()=>{await api('/'+order.id+'/resume',post({revision:job.revision}));await refresh();}));
+      }
+      for(const [kind,label] of [['png','Скачать PNG 300 dpi'],['photoshop','Скачать PSD/PSB со слоями']]) if(job.artifact?.[kind]) card.append(action(label,async()=>downloadArtifact(job.batch_root||order.id,kind,job.artifact[kind])));
+
     }
+    if(administrator && job?.state==='failed') card.append(action('Повторить отправку — новый цикл',async()=>{await api('/'+order.id+'/retry',post({}));await refresh();}));
+    if(administrator && job?.state==='uncertain') for(const [actionName,label] of [['received','Письмо есть в отправленных'],['not_received','Письма точно нет — повторить']])card.append(action(label,async()=>{if(!confirm('Вы проверили почтовый ящик? Ошибочная отметка может привести к дублю.'))return;await api('/'+order.id+'/'+actionName,post({}));await refresh();}));
     if (['waiting','uncertain','failed'].includes(job?.state) && job.problem) {
       const problem = element('p', job.problem);
       problem.style.color = '#a51924';
@@ -227,15 +264,18 @@ function render() {
       const measured = !waiting && job.progress != null;
       if (measured) { indicator.max = 100; indicator.value = job.progress; }
       indicator.setAttribute('aria-label', label);
-      card.append(element('small', label + (measured ? ' · ' + job.progress + '%' : '')),indicator);
+      card.append(element('small', label + (measured ? ' · ' + job.progress + '%' : '')+(job.speed_bps?' · '+(job.speed_bps/1024/1024).toFixed(1)+' МБ/с':'')+(job.eta_seconds!=null?' · осталось примерно '+Math.ceil(job.eta_seconds/60)+' мин.':'')),indicator);
     }
-    if (administrator && !job && order.state === 'ready' && dispatchSettings.some(s => s.direction === order.direction)) {
+    if (!job && !order.files[0]?.replacement_for && order.state === 'ready' && dispatchSettings.some(s => s.direction === order.direction)) {
       card.append(action('Отправить сейчас', async () => {
-        if (!confirm('Поставить заказ в очередь на отправку партнёру?')) return;
-        await api('/' + order.id + '/dispatch', post({}));
+        const snapshot=await api('/prepare-dispatch',post({id:order.id}));
+        const composition=snapshot.orders.flatMap(o=>o.files.map(f=>o.branch+' · '+f.name+(order.direction==='dtf'?' · '+f.copies+' коп.':''))).join('\n');
+        if(!confirm('Состав отправки «'+directions[order.direction][0]+'»:\n\n'+composition+'\n\nПодтвердить отправку?'))return;
+        await api('/confirm-dispatch',post({token:snapshot.token}));
         await refresh();
       }));
     }
+    if(order.state==='ready' && !job && order.files[0]?.replacement_for)card.append(action('Применить исправленный холст',async()=>{const f=order.files[0];await api('/'+f.replacement_for+'/replace',post({revision:f.replacement_revision,replacement_id:order.id}));replacement=null;await refresh();}));
     if (order.quantity) card.append(element('p', order.quantity + ' шт. · сторон: ' + order.sides));
     order.files.forEach((file, index) => {
       const row = element('p', file.name + (order.direction === 'dtf' ? ' · копий: ' + file.copies : ''));
@@ -257,14 +297,14 @@ function render() {
         $('direction').value = order.direction;
         if (order.sides) $('sides').value = order.sides;
         if (order.quantity) $('quantity').value = order.quantity;
-        $('files').value = '';
+        $('files').value = '';selectedFiles=[];
         fileFields();
         message('Выберите те же макеты в том же порядке.');
         $('files').focus();
       }));
     }
-    if (order.state !== 'cancelled' && !['sending','sent','uncertain'].includes(job?.state)) {
-      card.append(' ', action('Отменить заказ', async () => {
+    if (!['cancelled','rejected'].includes(order.state) && !['sending','sent','uncertain'].includes(job?.state)) {
+      card.append(' ', action(order.direction==='business'?'Отменить заказ визиток':'Удалить файл из очереди', async () => {
         if (!confirm('Отменить этот заказ?')) return;
         await api('/' + order.id + '/cancel', post({}));
         if (resumed?.id === order.id) resumed = null;
@@ -274,7 +314,35 @@ function render() {
     $('orders').append(card);
   }
 }
+async function checkFiles(files,direction,sides){
+  if(!files.length)throw Error('Выберите файлы.');
+  if(direction==='business'&&files.length!==sides)throw Error('Для выбранных сторон требуется ровно '+sides+' JPG. Лишние файлы не приняты.');
+  for(const file of files){
+    if(!file.size||file.size>(direction==='business'?10:500)*1024*1024)throw Error(file.name+': превышен допустимый размер файла.');
+    const head=new Uint8Array(await file.slice(0,8).arrayBuffer());
+    const ascii=String.fromCharCode(...head);
+    const tiff=['II*\0','MM\0*','II+\0','MM\0+'].some(sig=>ascii.startsWith(sig));
+    if(direction==='wideformat'&&(!/\.tiff?$/i.test(file.name)||!tiff))throw Error(file.name+': широкоформат принимает только настоящий TIF/TIFF.');
+    if(direction==='dtf'&&(!/\.(png|psd|tiff?)$/i.test(file.name)||!(tiff||ascii.startsWith('8BPS')||head.join(',')==='137,80,78,71,13,10,26,10')))throw Error(file.name+': ДТФ принимает PNG, PSD, TIF/TIFF.');
+    if(direction==='business'&&(!/\.jpe?g$/i.test(file.name)||head[0]!==255||head[1]!==216))throw Error(file.name+': визитки принимаются только в настоящем JPG.');
+  }
+  if(direction==='wideformat'&&new Set(files.map(f=>f.name.toLocaleLowerCase())).size!==files.length)throw Error('В широкоформате имена файлов должны различаться.');
+}
+async function downloadArtifact(id,kind,file) {
+  const chunks=[];
+  let stream=null;
+  if(window.showSaveFilePicker){const handle=await window.showSaveFilePicker({suggestedName:file.name});stream=await handle.createWritable();}
+  try{
+    for(let part=0;part<file.parts;part++){
+      const chunk=await api('/'+id+'/artifact',post({kind,part}));
+      if(stream)await stream.write(chunk);else chunks.push(chunk);
+      message('Скачивание '+file.name+': '+Math.round((part+1)*100/file.parts)+'%');
+    }
+    if(stream)await stream.close();else{const url=URL.createObjectURL(new Blob(chunks));const a=document.createElement('a');a.href=url;a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+  }catch(error){if(stream)await stream.abort();throw error;}
+}
 async function refresh() {
+  if($('search').value.trim())return;
   const next = await api('');
   if (JSON.stringify(next) === JSON.stringify(orders) && $('orders').childElementCount) return;
   orders = next;
@@ -297,6 +365,7 @@ async function setupDispatch() {
     $('dispatch-recipient').value = entry?.recipient ?? '';
     $('dispatch-hours').value = entry?.hours.map(time => time.slice(0,5)).join(', ') ?? '';
     $('dispatch-enabled').checked = entry?.enabled ?? false;
+    $('dispatch-letter').value=entry?.letter??'';
     controls.forEach(field => {field.checked = entry?.days.includes(Number(field.value)) ?? false;});
   };
   dispatchSettings = await api('/settings');
@@ -314,7 +383,7 @@ async function setupDispatch() {
       return;
     }
     try {
-      await api('/settings', post({direction:$('dispatch-direction').value, recipient:$('dispatch-recipient').value, days, hours, enabled}));
+      await api('/settings', post({direction:$('dispatch-direction').value, recipient:$('dispatch-recipient').value, days, hours, enabled,letter:$('dispatch-letter').value}));
       dispatchSettings = await api('/settings');
       render();
       status.textContent = 'Настройки сохранены.';
@@ -323,12 +392,38 @@ async function setupDispatch() {
     }
   };
 }
-$('direction').onchange = () => { resumed = null; $('files').value = ''; $('finished-canvas').checked = false; fileFields(); };
-$('files').onchange = fileFields;
-$('search').oninput = render;
+$('direction').onchange = () => { message(''); replacement=null; resumed = null; selectedFiles=[]; $('files').value = ''; $('finished-canvas').checked = false; fileFields(); };
+$('files').onchange=async()=>{
+ const incoming=[...$('files').files];
+ if($('direction').value==='business'){
+  const sides=Number($('sides').value);
+  try{
+   if(selectedFiles.length+incoming.length>sides)throw Error('Лишние файлы не приняты. Уже выбранные стороны сохранены; для этого заказа нужно '+sides+' JPG.');
+   await checkFiles(incoming,'business',incoming.length);selectedFiles.push(...incoming);
+  }catch(error){message(error.message,true);$('files').value='';return;}
+ }else selectedFiles=incoming;
+ fileFields();
+};
+$('sides').onchange=fileFields;
+let searchRevision=0;
+$('search').oninput=async()=>{
+ const revision=++searchRevision;const query=$('search').value.trim();
+ try{const rows=await api('/search',post({query}));if(revision!==searchRevision)return;orders=rows;render();}catch(error){message(error.message,true);}
+};
+$('more-orders').onclick=async()=>{
+ const last=orders.at(-1);if(!last)return;
+ try{const rows=await api('/search',post({query:$('search').value.trim(),before:last.created,before_id:last.id}));const seen=new Set(orders.map(o=>o.id));orders.push(...rows.filter(o=>!seen.has(o.id)));render();if(!rows.length)message('Все найденные заказы показаны.');}catch(error){message(error.message,true);}
+};
+$('undo-upload').onclick=async()=>{
+ const last=orders.find(o=>o.owner_id===currentUser&&o.direction===$('direction').value&&['uploading','validating','ready'].includes(o.state)&&!['working','review','editing','sending','sent','uncertain'].includes(o.print_dispatch_jobs?.state));
+ if(!last){message('Нет вашей загрузки, которую можно отменить.',true);return;}
+ if(!confirm('Убрать последнюю загрузку: '+last.files.map(f=>f.name).join(', ')+'?'))return;
+ try{await api('/'+last.id+'/cancel',post({}));await refresh();}catch(error){message(error.message,true);}
+};
 $('form').onsubmit = async event => {
   event.preventDefault();
-  const files = [...$('files').files];
+  const files = [...selectedFiles];
+  try{await checkFiles(files,$('direction').value,Number($('sides').value));}catch(error){message(error.message,true);return;}
   const copies = [...$('copies').querySelectorAll('[data-copies]')];
   const dpi = [...$('copies').querySelectorAll('.dtf-dpi')];
   const id = resumed?.id ?? crypto.randomUUID().replaceAll('-', '');
@@ -345,6 +440,7 @@ $('form').onsubmit = async event => {
     }
     draft.files[0].finished_canvas = true;
     draft.files[0].copies = 1;
+    if(replacement){draft.files[0].replacement_for=replacement.id;draft.files[0].replacement_revision=replacement.revision;}
   }
   const controls = [...$('form').elements];
   controls.forEach(control => {control.disabled = true;});
@@ -353,28 +449,40 @@ $('form').onsubmit = async event => {
   progress.value = 0;
   progress.max = files.reduce((sum, file) => sum + file.size, 0) || 1;
   try {
-    const order = await api('', post(draft));
-    resumed = draft;
-    if (order.state === 'uploading') {
-      let completed = 0;
-      for (const [index, file] of files.entries()) {
-        message('Загружается ' + file.name);
-        for (let offset = 0; offset < file.size;) {
-          const chunk = file.slice(offset, offset + 4 * 1024 ** 2);
-          const result = await api('/' + id + '/file/' + index, {
-            method:'POST', headers:{'Upload-Offset':String(offset)}, body:chunk,
-          });
-          offset = result.offset;
-          progress.value = completed + offset;
+    const packets=draft.direction==='business'||replacement||resumed?[{draft,files}]:files.map((file,index)=>({draft:{...draft,id:crypto.randomUUID().replaceAll('-',''),files:[draft.files[index]]},files:[file]}));
+    let completed=0;
+    for(const packet of packets){
+      const current=packet.draft;
+      const order=await api('',post(current));resumed=current;
+      if(order.state==='uploading'){
+        for(const [index,file] of packet.files.entries()){
+          message('Загружается '+file.name);
+          for(let offset=0;offset<file.size;){
+            const chunk=file.slice(offset,offset+4*1024**2);
+            const result=await api('/'+current.id+'/file/'+index,{method:'POST',headers:{'Upload-Offset':String(offset)},body:chunk});
+            offset=result.offset;progress.value=completed+offset;
+          }
+          completed+=file.size;
         }
-        completed += file.size;
+        await api('/'+current.id+'/finish',post({}));
+      }else if(!['ready','validating'].includes(order.state))throw Error('Заказ отменён или отклонён. Создайте новый.');
+      resumed=null;
+    }
+    if(replacement){
+      const original=replacement;
+      message('Исправленный PNG загружен. Проверяем файл перед отправкой.');
+      let checked=false;
+      for(let attempt=0;attempt<180;attempt++){
+        const queue=await api('');const item=queue.find(o=>o.id===id);
+        if(item?.state==='rejected')throw Error(item.validation_problem||'Исправленный файл не прошёл проверку.');
+        if(item?.state==='ready'){await api('/'+original.id+'/replace',post({revision:original.revision,replacement_id:id}));checked=true;break;}
+        await new Promise(resolve=>setTimeout(resolve,2000));
       }
-      await api('/' + id + '/finish', post({}));
-    } else if (order.state !== 'ready') {
-      throw new Error('Заказ отменён. Выберите направление заново и создайте новый заказ.');
+      if(!checked)throw Error('Проверка продолжается. Макет остаётся на паузе; повторите после появления статуса «Файлы проверены».');
+      replacement=null;
     }
     resumed = null;
-    $('files').value = '';
+    $('files').value = '';selectedFiles=[];
     fileFields();
     message('Макеты сохранены в очереди.');
   } catch (error) {
@@ -393,6 +501,8 @@ async function initialize() {
     branches = await window.parent.cloudshopPrintRequest('/branches');
     document.querySelector('main > .muted').textContent = 'Приём и очередь макетов от филиалов.';
     await setupDispatch();
+    schedules=await api("/schedule");
+    currentUser=await api("/me");
     setInterval(() => {
       if (document.visibilityState === 'visible') refresh().then(() => { $('queue-error').hidden = true; }).catch(error => {
         $('queue-error').textContent = 'Не удалось обновить очередь. Показан последний известный статус. ' + error.message;

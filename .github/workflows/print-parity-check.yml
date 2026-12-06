@@ -1,0 +1,22 @@
+name: Check Telegram printing parity
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['print_*', 'print-*.html', 'cloudshop-reorders.js', 'print_bot/**', 'tests/*print*', 'tests/telegram_*', '.github/workflows/print-parity-check.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: npm ci --prefix tests --no-audit --no-fund
+      - run: npm run --prefix tests test:print-parity
+      - run: python3 -m pip install --disable-pip-version-check 'Pillow==12.3.0' 'psd-tools==1.10.13'
+      - run: |
+          python3 -m unittest discover -s tests -p 'telegram_test_dtf_layout.py' -v
+          python3 -m unittest discover -s tests -p 'telegram_test_dtf_psd.py' -v
+          python3 -m unittest discover -s tests -p 'test_print_parity.py' -v
+      - run: node tests/print-bridge.cjs && node tests/print-vpn.cjs

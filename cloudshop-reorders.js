@@ -20,14 +20,19 @@
     if (!user) throw new Error('Войдите в Клаудшоп.');
     const table = () => db.from('print_reorders');
     if (path === '/branches') return (await branches()).map(branch => branch.name);
+    if (path === '/me') return user.id;
+    if (path === '/prepare-dispatch') return result(await db.rpc('prepare_print_dispatch',{p_order:JSON.parse(options.body).id}));
+    if (path === '/confirm-dispatch') return result(await db.rpc('confirm_print_dispatch',{p_token:JSON.parse(options.body).token}));
+    if (path === '/schedule') return result(await db.rpc('print_schedule_info'));
     if (path === '/admin') return result(await db.rpc('is_admin'));
     if (path === '/settings') {
       if (!options) return result(await db.from('print_dispatch_settings').select('*'));
       const settings = JSON.parse(options.body);
       return result(await db.from('print_dispatch_settings').upsert({...settings, changed_at:new Date().toISOString()}));
     }
-    if (!options && path === '') {
-      return result(await table().select('id,branch,direction,files,sides,quantity,state,print_dispatch_jobs(state,problem,sent_at,phase,progress,attempts,next_at)').order('created', {ascending:false}).limit(100));
+    if (!options && path === '') return result(await db.rpc('search_print_queue',{p_query:'',p_limit:100}));
+    if (path === '/search') {
+      const query=JSON.parse(options.body);return result(await db.rpc('search_print_queue',{p_query:query.query??'',p_before:query.before??null,p_before_id:query.before_id??null,p_limit:100}));
     }
     if (path === '') {
       const draft = JSON.parse(options.body);
@@ -40,13 +45,24 @@
       }));
       return {id:draft.id,state:saved};
     }
-    const match = /^\/([a-f0-9]{32})\/(finish|cancel|copies|dispatch|preview|approve-dtf|file\/\d+)$/.exec(path);
+    const match = /^\/([a-f0-9]{32})\/(finish|cancel|copies|dispatch|preview|approve-dtf|edit|resume|replace|retry|received|not_received|artifact|file\/\d+)$/.exec(path);
     if (!match) throw new Error('Действие недоступно.');
     const [, id, action] = match;
+    if (['edit','resume','replace','retry','received','not_received'].includes(action)) {
+      const body=JSON.parse(options.body);
+      return result(await db.rpc('print_reorder_action',{p_order:id,p_action:action,p_revision:body.revision??null,p_payload:body}));
+    }
+    if (action === 'artifact') {
+      const body=JSON.parse(options.body);
+      const row=result(await db.from('print_dispatch_jobs').select('artifact').eq('order_id',id).single());
+      const file=row.artifact?.[body.kind];
+      if(!file || !Number.isInteger(body.part) || body.part<0 || body.part>=file.parts)throw Error('Файл недоступен.');
+      return result(await db.storage.from('print-artifacts').download(file.path+'/'+body.part));
+    }
     if (action === 'dispatch') return result(await db.rpc('queue_print_dispatch',{p_order:id}));
-    if (action === 'approve-dtf') return result(await db.rpc('approve_print_dtf',{p_order:id}));
+    if (action === 'approve-dtf') {const body=JSON.parse(options.body);return result(await db.rpc('print_reorder_action',{p_order:id,p_action:'approve',p_revision:body.revision??null,p_payload:{}}));}
     if (action === 'preview') {
-      const row = result(await db.from('print_dispatch_jobs').select('dtf_preview').eq('order_id',id).eq('state','review').single());
+      const row = result(await db.from('print_dispatch_jobs').select('dtf_preview').eq('order_id',id).in('state',['review','editing']).single());
       return row.dtf_preview;
     }
     if (action.startsWith('file/')) {
@@ -72,11 +88,30 @@
     }));
   };
 
+  const announced=new Set();
+  async function notifyProblems(){
+    const account=typeof staffAccount==='undefined'?null:staffAccount;
+    if(!account){document.getElementById('printDispatchProblem')?.remove();announced.clear();return;}
+    if(account.role!=='admin')return;
+    try{
+      const rows=result(await db.from('print_dispatch_jobs').select('order_id,state,problem,revision,attempts,print_reorders!inner(state)').in('state',['failed','uncertain']).in('print_reorders.state',['ready','validating']).limit(30));
+      const fresh=rows.filter(row=>!announced.has(account.user_id+':'+row.order_id+':'+row.state+':'+row.revision+':'+row.attempts));
+      if(!fresh.length)return;
+      for(const row of fresh)announced.add(account.user_id+':'+row.order_id+':'+row.state+':'+row.revision+':'+row.attempts);
+      document.getElementById('printDispatchProblem')?.remove();
+      const notice=document.createElement('aside');notice.id='printDispatchProblem';notice.className='pb-toast';notice.setAttribute('role','alert');
+      const title=document.createElement('strong');title.textContent='Перезаказы: требуется внимание владельца';notice.append(title);
+      for(const row of fresh){const line=document.createElement('p');line.textContent=row.order_id.slice(0,8)+' · '+(row.problem||row.state);notice.append(line);}
+      const open=document.createElement('button');open.textContent='Открыть перезаказы';open.onclick=()=>{notice.remove();button.click();};
+      const close=document.createElement('button');close.textContent='Закрыть';close.onclick=()=>notice.remove();notice.append(open,close);document.body.append(notice);
+    }catch{/* Existing error panel remains authoritative during a network failure. */}
+  }
+  setTimeout(notifyProblems,2000);setInterval(()=>{if(!document.hidden)notifyProblems();},30000);
   button.addEventListener('click', async () => {
     try {
       const allowed = result(await db.rpc('is_staff'));
       if (!allowed) throw new Error('Войдите в Клаудшоп как сотрудник.');
-      frame.src = './print-reorders.html';
+      frame.src = './print-reorders.html?v=telegram-parity-20261207';
       modal.showModal();
     } catch (error) {
       alert(error.message);
