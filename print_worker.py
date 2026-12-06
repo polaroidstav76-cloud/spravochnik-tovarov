@@ -11,7 +11,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from print_transport import MailUncertain, YandexDisk, build_archive, send_link
-from print_dtf import DtfError, compose_dtf
+from print_dtf import DtfError, compose_dtf, preview_finished_canvas
 
 
 CHUNK_SIZE = 4 * 1024**2
@@ -95,7 +95,13 @@ def dispatch(db, disk, claimed):
                         db.download(order, index, file["size"], target)
                         files.append((file["name"], target, file["copies"]))
                     canvas, preview = root / "DTF.png", root / "preview.png"
-                    compose_dtf(files, canvas, preview)
+                    if any(file.get("finished_canvas") for file in order["files"]):
+                        if len(files) != 1 or files[0][2] != 1:
+                            raise DtfError("Загрузите один готовый ДТФ-холст без дополнительных файлов.")
+                        canvas = files[0][1]
+                        preview_finished_canvas(canvas, preview)
+                    else:
+                        compose_dtf(files, canvas, preview)
                     disk.save_dtf(order["id"], canvas)
                     db.update(job, state="review", problem=None, attempts=0,
                               dtf_preview=base64.b64encode(preview.read_bytes()).decode("ascii"))

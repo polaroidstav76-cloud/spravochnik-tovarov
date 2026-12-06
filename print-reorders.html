@@ -46,6 +46,7 @@ article progress{accent-color:var(--partner)}
         </div>
         <label class="field">Макеты <input id="files" type="file" multiple required><small id="hint"></small></label>
         <div id="copies"></div>
+        <label id="finished-canvas-label" hidden><input id="finished-canvas" type="checkbox" style="width:auto"> Загрузить готовый ДТФ-холст без перераскладки</label>
         <progress id="progress" max="1" value="0" hidden></progress>
         <button id="submit">Сохранить заказ</button>
         <p id="message" role="status"></p>
@@ -97,6 +98,7 @@ function element(tag, text, className) {
   return node;
 }
 function fileFields() {
+  $('finished-canvas-label').hidden = $('direction').value !== 'dtf';
   const direction = $('direction').value;
   $('hint').textContent = directions[direction][2];
   $('files').accept = directions[direction][1];
@@ -174,6 +176,7 @@ function render() {
         await refresh();
       });
       card.append(openPreview);
+      if (administrator) card.append(element('small', ' Для замены отмените этот заказ и загрузите исправленный PNG с отметкой «Готовый ДТФ-холст».'));
     }
     if (job?.state === 'failed' && job.problem) {
       const problem = element('p', job.problem);
@@ -208,6 +211,7 @@ function render() {
     if (order.state === 'uploading') {
       card.append(action('Продолжить загрузку', () => {
         resumed = order;
+        $('finished-canvas').checked = order.files.some(file => file.finished_canvas);
         $('branch').value = order.branch;
         $('direction').value = order.direction;
         if (order.sides) $('sides').value = order.sides;
@@ -278,7 +282,7 @@ async function setupDispatch() {
     }
   };
 }
-$('direction').onchange = () => { resumed = null; $('files').value = ''; fileFields(); };
+$('direction').onchange = () => { resumed = null; $('files').value = ''; $('finished-canvas').checked = false; fileFields(); };
 $('files').onchange = fileFields;
 $('search').oninput = render;
 $('form').onsubmit = async event => {
@@ -289,6 +293,14 @@ $('form').onsubmit = async event => {
   const draft = {id, branch:$('branch').value, direction:$('direction').value,
     sides:Number($('sides').value), quantity:Number($('quantity').value),
     files:files.map((file, index) => ({name:file.name, size:file.size, copies:Number(copies[index]?.value ?? 1)}))};
+  if (draft.direction === 'dtf' && $('finished-canvas').checked) {
+    if (files.length !== 1 || !/\.png$/i.test(files[0].name)) {
+      message('Для готового холста выберите один PNG.', true);
+      return;
+    }
+    draft.files[0].finished_canvas = true;
+    draft.files[0].copies = 1;
+  }
   const controls = [...$('form').elements];
   controls.forEach(control => {control.disabled = true;});
   const progress = $('progress');

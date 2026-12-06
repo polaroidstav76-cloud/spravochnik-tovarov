@@ -18,6 +18,28 @@ class DtfError(ValueError):
     pass
 
 
+def preview_finished_canvas(source, preview):
+    previous_limit = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = MAX_CANVAS_PIXELS
+    try:
+        with Image.open(source) as canvas:
+            dpi = canvas.info.get("dpi", (0, 0))
+            if (canvas.format != "PNG" or getattr(canvas, "n_frames", 1) != 1
+                    or canvas.width != WIDTH or canvas.height < MIN_HEIGHT
+                    or canvas.width * canvas.height > MAX_CANVAS_PIXELS
+                    or not all(abs(value - DPI) < 1 for value in dpi)):
+                raise DtfError("Готовый холст: сохраните PNG шириной 6614 px, длиной от 5906 px, 300 dpi.")
+            if "A" not in canvas.getbands() and "transparency" not in canvas.info:
+                raise DtfError("Готовый холст: сохраните PNG с прозрачностью.")
+            with canvas.convert("RGBA") as display:
+                display.thumbnail((720, 1320))
+                display.save(preview, format="PNG")
+    except (OSError, Image.DecompressionBombError) as error:
+        raise DtfError("Готовый холст не читается. Сохраните PNG заново.") from error
+    finally:
+        Image.MAX_IMAGE_PIXELS = previous_limit
+
+
 @dataclass
 class Artwork:
     path: object
