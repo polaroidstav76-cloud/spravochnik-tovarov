@@ -47,16 +47,18 @@ class Artwork:
     height: int
 
 
-def inspect_image(path, name):
+def inspect_image(path, name, override=None):
     try:
         with Image.open(path) as source:
             if source.format not in {"PNG", "TIFF", "PSD"} or getattr(source, "n_frames", 1) != 1:
                 raise DtfError(f"{name}: экспортируйте макет в PNG или одностраничный TIFF.")
             if source.width * source.height > MAX_SOURCE_PIXELS:
                 raise DtfError(f"{name}: макет слишком большой. Разделите его на отдельные принты.")
-            dpi = source.info.get("dpi")
+            if override is not None and (type(override) is not int or not 36 <= override <= 2400):
+                raise DtfError(f"{name}: укажите действительный DPI от 36 до 2400.")
+            dpi = (override, override) if override is not None else source.info.get("dpi")
             if not dpi or len(dpi) != 2 or not all(isfinite(float(v)) and float(v) > 0 for v in dpi):
-                raise DtfError(f"{name}: укажите физический размер и сохраните изображение с DPI.")
+                raise DtfError(f"{name}: в файле нет DPI. Укажите исходный DPI в форме или пересохраните макет с DPI.")
             width, height = (max(1, round(n * DPI / float(d))) for n, d in zip(source.size, dpi))
             if width * height > MAX_SOURCE_PIXELS:
                 raise DtfError(f"{name}: физический размер слишком большой для ДТФ.")
@@ -96,14 +98,14 @@ def layout(items, gap):
     return bottom - gap + MARGIN, placed
 
 
-def compose_dtf(files, target, preview):
+def compose_dtf(files, target, preview, overrides=None):
     items = []
     if not files or sum(count for _, _, count in files) > 5000:
         raise DtfError("Разделите заказ ДТФ. Допустимо от 1 до 5000 копий.")
-    for name, path, count in files:
+    for index, (name, path, count) in enumerate(files):
         if not isinstance(count, int) or not 1 <= count <= 5000:
             raise DtfError(f"{name}: проверьте число копий.")
-        items.extend([inspect_image(path, name)] * count)
+        items.extend([inspect_image(path, name, overrides[index] if overrides else None)] * count)
     candidates = (
         (height, -gap, placed) for gap in (59, 118, 177, 236)
         for ordered in (items, sorted(items, key=lambda art: max(art.width, art.height), reverse=True))

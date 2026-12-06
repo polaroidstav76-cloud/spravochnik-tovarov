@@ -5,13 +5,15 @@
 <title>Клаудшоп · Перезаказы</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f5fa;color:#16233c;font:16px/1.5 system-ui,sans-serif}header{background:#142341;color:white;padding:18px max(24px,calc((100vw - 1100px)/2));font-weight:700;white-space:nowrap}main{max-width:1150px;margin:auto;padding:32px 24px}h1{font-size:clamp(2rem,5vw,3rem);margin:0 0 4px;letter-spacing:-.04em}h2{margin:0 0 16px;font-size:1.3rem}.muted,small{color:#4f5e74}.grid{display:grid;grid-template-columns:minmax(290px, .9fr) minmax(0,1.25fr);gap:20px;margin-top:24px;align-items:start}section{background:white;border:1px solid #dfe5ef;border-radius:16px;padding:22px}.field{display:grid;gap:5px;margin-bottom:14px;font-weight:600}input,select,button{font:inherit;border-radius:8px;min-width:0}input,select{padding:9px;border:1px solid #b8c5d8;width:100%;background:white;color:inherit}input[type=file]{background:#f4f7ff;border-style:dashed;padding:14px}button{background:#264ecb;color:white;border:0;padding:9px 14px;cursor:pointer;font-weight:650}button.secondary{background:#edf1fa;color:#243d76}button:disabled{opacity:.55;cursor:wait}article{padding:13px 0;border-top:1px solid #e1e7f0;overflow-wrap:anywhere}article p{margin:4px 0 8px}.state{font-size:.875rem;color:#305184;font-weight:650}details{margin-top:16px}progress{width:100%}.copy{display:flex;align-items:center;gap:8px;margin:8px 0;overflow-wrap:anywhere}.copy input{width:84px;margin-left:auto}@media(max-width:760px){.grid{grid-template-columns:1fr}main{padding:24px 14px}}
-article[data-partner]{border-inline-start:4px solid var(--partner);padding-inline-start:12px}
+article[data-partner]{border:1px solid color-mix(in srgb,var(--partner) 35%,white);border-radius:12px;
+  padding:14px;margin-top:10px;background:color-mix(in srgb,var(--partner) 16%,white)}
 [data-partner=wideformat]{--partner:#275ac6}
 [data-partner=dtf]{--partner:#813bbb}
 [data-partner=workshop]{--partner:#16805b}
 [data-partner=business]{--partner:#a95a15}
 article progress{accent-color:var(--partner)}
 #message.error{color:#a51924}
+.copy{flex-wrap:wrap}.copy .dtf-dpi{width:110px}
 </style>
 <header>Клаудшоп / Производство</header>
 <main>
@@ -71,6 +73,7 @@ const directions = {
   business: ['Мастерфото · Визитки', '.jpg,.jpeg', 'JPG, 1110 × 638 пикселей, 300 dpi, до 10 МБ на сторону.'],
 };
 let orders = [];
+const previewCache = new Map();
 let administrator = false;
 let dispatchSettings = [];
 let resumed = null;
@@ -110,7 +113,13 @@ function fileFields() {
       const input = document.createElement('input');
       Object.assign(input, {type: 'number', min: 1, max: 10000, required: true, value: resumed?.files[index]?.copies ?? 1});
       input.setAttribute('aria-label', 'Копии для ' + file.name);
+      input.dataset.copies = '';
       label.append(input);
+      const dpi = document.createElement('input');
+      Object.assign(dpi,{type:'number',min:36,max:2400,placeholder:'Исходный DPI',value:resumed?.files[index]?.source_dpi ?? ''});
+      dpi.setAttribute('aria-label','Исходный DPI для ' + file.name);
+      dpi.className = 'dtf-dpi';
+      label.append(dpi);
     }
     $('copies').append(label);
   });
@@ -164,18 +173,34 @@ function render() {
       const preview = document.createElement('img');
       preview.alt = 'Предпросмотр ДТФ-холста';
       preview.style.cssText = 'display:block;max-width:100%;background:#e8ebf0';
-      const openPreview = action('Проверить макет', async () => {
-        const data = await api('/' + order.id + '/preview');
-        preview.src = 'data:image/png;base64,' + data;
-        card.append(preview);
-        if (administrator && !approval.isConnected) card.append(approval);
-      });
       const approval = action('Одобрить и отправить', async () => {
         if (!confirm('Отправить этот ДТФ-холст партнёру?')) return;
         await api('/' + order.id + '/approve-dtf', post({}));
         await refresh();
       });
-      card.append(openPreview);
+      const previewStatus = element('p', 'Загружается предпросмотр', 'state');
+      const previewProgress = document.createElement('progress');
+      previewProgress.setAttribute('aria-label','Загрузка предпросмотра');
+      card.append(previewStatus, previewProgress);
+      const showPreview = async () => {
+        previewProgress.hidden = false;
+        previewStatus.textContent = 'Загружается предпросмотр';
+        try {
+          if (!previewCache.has(order.id)) previewCache.set(order.id, api('/' + order.id + '/preview'));
+          const data = await previewCache.get(order.id);
+          if (!data) throw new Error('Предпросмотр недоступен.');
+          preview.src = 'data:image/png;base64,' + data;
+          await preview.decode();
+          previewStatus.replaceWith(preview);
+          if (administrator && !approval.isConnected) preview.after(approval);
+        } catch (error) {
+          previewCache.delete(order.id);
+          previewStatus.replaceChildren(action('Повторить загрузку предпросмотра', showPreview));
+        } finally {
+          previewProgress.hidden = true;
+        }
+      };
+      showPreview();
       if (administrator) card.append(element('small', ' Для замены отмените этот заказ и загрузите исправленный PNG с отметкой «Готовый ДТФ-холст».'));
     }
     if (job?.state === 'failed' && job.problem) {
@@ -185,9 +210,14 @@ function render() {
     }
     if (['working','sending'].includes(job?.state)) {
       const indicator = document.createElement('progress');
-      indicator.setAttribute('aria-label', dispatchState[job.state]);
-      card.append(indicator);
+      const phase = {download:'Получаем исходники',compose:'Собираем и проверяем макет',disk:'Загружаем на Яндекс Диск',
+        publish:'Публикуем ссылку на Яндекс Диске',mail:'Передаём письмо почтовому серверу'};
+      const label = phase[job.phase] ?? dispatchState[job.state];
+      if (job.progress != null) { indicator.max = 100; indicator.value = job.progress; }
+      indicator.setAttribute('aria-label', label);
+      card.append(element('small', label + (job.progress != null ? ' · ' + job.progress + '%' : '')),indicator);
     }
+    if (job?.state === 'waiting') card.append(element('small', job.attempts ? 'Обработчик повторит попытку' : 'Обработчик ещё не забрал заказ'));
     if (administrator && !job && order.state === 'ready' && dispatchSettings.some(s => s.direction === order.direction)) {
       card.append(action('Отправить сейчас', async () => {
         if (!confirm('Поставить заказ в очередь на отправку партнёру?')) return;
@@ -288,11 +318,15 @@ $('search').oninput = render;
 $('form').onsubmit = async event => {
   event.preventDefault();
   const files = [...$('files').files];
-  const copies = [...$('copies').querySelectorAll('input')];
+  const copies = [...$('copies').querySelectorAll('[data-copies]')];
+  const dpi = [...$('copies').querySelectorAll('.dtf-dpi')];
   const id = resumed?.id ?? crypto.randomUUID().replaceAll('-', '');
   const draft = {id, branch:$('branch').value, direction:$('direction').value,
     sides:Number($('sides').value), quantity:Number($('quantity').value),
     files:files.map((file, index) => ({name:file.name, size:file.size, copies:Number(copies[index]?.value ?? 1)}))};
+  draft.files.forEach((file,index) => {
+    if (dpi[index]?.value) file.source_dpi = Number(dpi[index].value);
+  });
   if (draft.direction === 'dtf' && $('finished-canvas').checked) {
     if (files.length !== 1 || !/\.png$/i.test(files[0].name)) {
       message('Для готового холста выберите один PNG.', true);

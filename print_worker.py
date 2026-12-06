@@ -68,7 +68,7 @@ class Supabase:
             "p_order": job["order_id"], "p_lease": job["lease"],
         })
 
-    def download(self, order, index, length, target):
+    def download(self, order, index, length, target, on_chunk):
         with target.open("wb") as stream:
             for offset in range(0, length, CHUNK_SIZE):
                 key = "/".join(quote(str(part), safe="") for part in (order["owner_id"], order["id"], index, offset))
@@ -76,6 +76,29 @@ class Supabase:
                 if len(part) != min(CHUNK_SIZE, length - offset):
                     raise ValueError("Размер сохранённой части отличается от ожидаемого.")
                 stream.write(part)
+                on_chunk(len(part))
+
+
+def download_order(db, job, order, root):
+    files = order["files"]
+    total = sum(file["size"] for file in files)
+    loaded, last = 0, 0
+    db.update(job, phase="download", progress=0)
+
+    def on_chunk(size):
+        nonlocal loaded, last
+        loaded += size
+        percent = loaded * 100 // total
+        if percent >= last + 10 or percent == 100:
+            db.update(job, phase="download", progress=percent)
+            last = percent
+
+    downloaded = []
+    for index, file in enumerate(files):
+        target = root / str(index)
+        db.download(order, index, file["size"], target, on_chunk)
+        downloaded.append(target)
+    return downloaded
 
 
 def dispatch(db, disk, claimed):
@@ -89,11 +112,10 @@ def dispatch(db, disk, claimed):
             if not job.get("dtf_approved"):
                 with tempfile.TemporaryDirectory() as work:
                     root = Path(work)
-                    files = []
-                    for index, file in enumerate(order["files"]):
-                        target = root / str(index)
-                        db.download(order, index, file["size"], target)
-                        files.append((file["name"], target, file["copies"]))
+                    targets = download_order(db, job, order, root)
+                    files = [(file["name"], target, file["copies"])
+                             for file, target in zip(order["files"], targets)]
+                    db.update(job, phase="compose", progress=None)
                     canvas, preview = root / "DTF.png", root / "preview.png"
                     if any(file.get("finished_canvas") for file in order["files"]):
                         if len(files) != 1 or files[0][2] != 1:
@@ -101,15 +123,18 @@ def dispatch(db, disk, claimed):
                         canvas = files[0][1]
                         preview_finished_canvas(canvas, preview)
                     else:
-                        compose_dtf(files, canvas, preview)
+                        compose_dtf(files, canvas, preview, [file.get("source_dpi") for file in order["files"]])
+                    db.update(job, phase="disk", progress=None)
                     disk.save_dtf(order["id"], canvas)
-                    db.update(job, state="review", problem=None, attempts=0,
+                    db.update(job, state="review", phase=None, progress=None, problem=None, attempts=0,
                               dtf_preview=base64.b64encode(preview.read_bytes()).decode("ascii"))
                 return
+            db.update(job, phase="publish", progress=None)
             link = disk.publish_dtf(order["id"])
             subject = "Клаудшоп · ДТФ-печать"
         else:
-            link, attachments, subject, body = prepare_standard(db, disk, order, subject, body)
+            link, attachments, subject, body = prepare_standard(db, disk, job, order, subject, body)
+        db.update(job, phase="mail", progress=None)
         send_link(sender=os.environ["YANDEX_SMTP_USER"], password=os.environ["YANDEX_SMTP_PASSWORD"],
                   recipient=job["recipient"], dispatch_id=order["id"], subject=subject,
                   body=body, link=link, before_data=lambda: db.before_data(job), attachments=attachments)
@@ -125,16 +150,15 @@ def dispatch(db, disk, claimed):
         db.update(job, state="sent", problem=None)
 
 
-def prepare_standard(db, disk, order, subject, body):
+def prepare_standard(db, disk, job, order, subject, body):
     attachments = []
     link = None
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        files = []
-        for index, file in enumerate(order["files"]):
-            target = root / str(index)
-            db.download(order, index, file["size"], target)
-            files.append((order["branch"], file["name"], target))
+        targets = download_order(db, job, order, root)
+        files = [(order["branch"], file["name"], target)
+                 for file, target in zip(order["files"], targets)]
+        db.update(job, phase="compose", progress=None)
         if order.get("direction") == "business":
             attachments = business_attachments(files)
             subject = "Клаудшоп · Визитки Мастерфото"
@@ -142,6 +166,7 @@ def prepare_standard(db, disk, order, subject, body):
         else:
             archive = root / "order.zip"
             build_archive(archive, files)
+            db.update(job, phase="disk", progress=None)
             link = disk.archive_link(order["id"], archive)
     return link, attachments, subject, body
 
