@@ -1,0 +1,26 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const {parseHTML}=require('linkedom');
+require('../seasonal-pricing-core.js');const c=globalThis.SeasonalPricingCore;
+assert.equal(c.price(101,30),131);assert.equal(c.price(5,30),7);assert.equal(c.price(2.35,0),2.35);assert.equal(c.price(0,30),0);
+assert.equal(c.amount({quantity:100,unitPrice:9.5},30),1200,'Round the unit before multiplying wholesale quantity');
+assert.equal(c.amount({quantity:3,unitPrice:2,manualLineTotal:700},30),910);
+assert.deepEqual(c.transport({quantity:100,unit_price:9.5},30),{quantity:100,unit_price:12,manual_line_total:null});
+const html=fs.readFileSync('index.html','utf8');for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))if(m[1].trim())new vm.Script(m[1]);
+const {document}=parseHTML('<body><div id="saleGrossTotal"></div><div id="salesAdminStatus"></div><button id="salesAdminBtn"></button><div id="saleItems"><div class="sales-item-row"><div></div><div class="field"></div><div class="field"><label></label><input class="sale-unit-price"></div><div class="field"><label></label></div></div></div></body>');
+let setting=false,fail=false,requests=[],manual;
+const context={document,window:null,isAdmin:true,salePickup:null,saleContext:{seasonalPercent:30},saleDraft:[{unitPrice:101,quantity:2}],SeasonalPricingCore:c,salesMoney:String,saleLineAmount:p=>p.quantity*p.unitPrice,loadSalesSetup:async()=>{},renderSaleDraft(){},updateSaleTotal(){},saleManualMoney(...args){manual=args},db:{rpc:async(fn,args)=>{requests.push({fn,args});if(fail)return {error:{message:'offline'}};if(fn==='sales_set_seasonal_pricing')setting=args.p_enabled;return {data:{enabled:setting},error:null}}}};context.window=context;document.getElementById('salesAdminBtn').onclick=async()=>context.loadSalesSetup();
+vm.createContext(context);vm.runInContext(fs.readFileSync('seasonal-pricing.js','utf8'),context);
+(async()=>{
+ assert.equal(context.saleLineAmount(context.saleDraft[0]),262);context.renderSaleDraft();assert.equal(document.querySelector('.sale-unit-price').value,'131');
+ context.saleManualMoney(0,'price','130',null);assert.equal(manual[2],100);
+ await context.db.rpc('sales_create_sale',{p_items:[{catalog_id:1,quantity:2,unit_price:101}]});assert.equal(requests.at(-1).args.p_items[0].unit_price,131);assert.equal(requests.at(-1).args.p_items[0]._seasonal.percent,30);
+ await context.db.rpc('commerce_quote',{p_items:[{catalog_id:1,quantity:2,unit_price:101}]});assert.equal(requests.at(-1).args.p_items[0]._seasonal.percent,30);
+ context.CommerceCheckout={isApplied:()=>true};context.saleDraft[0].unitPrice=117.9;assert.equal(context.saleLineAmount(context.saleDraft[0]),235.8);await context.db.rpc('sales_create_sale',{p_items:[{unit_price:117.9,quantity:2}]});assert.equal(requests.at(-1).args.p_items[0].unit_price,117.9,'Promo prices not marked up twice');
+ context.CommerceCheckout=null;context.salePickup={id:1};assert.equal(context.saleLineAmount({unitPrice:100,quantity:1}),100);context.salePickup=null;
+ context.saleContext.seasonalPercent=0;assert.equal(context.saleLineAmount({unitPrice:101,quantity:1}),101);
+ await document.getElementById('salesAdminBtn').onclick();const button=[...document.querySelectorAll('button')].find(x=>x.textContent==='Повысить цены на 30%');await button.onclick();assert.equal(setting,true);assert.equal(context.SeasonalPricing.currentPercent(),30);assert.equal(context.saleContext.seasonalPercent,0,'Toggle does not reprice an existing draft');
+ await button.onclick();assert.equal(setting,false);context.saleContext.seasonalPercent=30;assert.equal(context.saleLineAmount({quantity:1,unitPrice:100}),130,'Existing surcharge draft preserved after disable');
+ fail=true;await assert.rejects(context.loadSalesSetup(),/Не удалось проверить наценку/);
+ assert(html.includes('seasonalPercent:window.SeasonalPricing?.currentPercent()||0'));assert(fs.readFileSync('desktop-pos.js','utf8').includes('saleContext.seasonalPercent=Number(d.context?.seasonalPercent)||0'));
+ console.log('PASS seasonal pricing: retail, wholesale, rounding, manual amounts, promo, pickup, draft restoration, toggle and network failure');
+})().catch(e=>{console.error(e);process.exitCode=1});
