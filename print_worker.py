@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 from print_transport import MailUncertain, YandexDisk, build_archive, send_link
-from print_dtf import DtfError, compose_dtf, preview_finished_canvas, inspect_image
+from print_dtf import DtfError, compose_dtf, preview_finished_canvas
 
 
 CHUNK_SIZE = 4 * 1024**2
@@ -172,7 +172,7 @@ def dispatch(db, disk, claimed):
                         canvas = files[0][1]
                         preview_finished_canvas(canvas, preview)
                     else:
-                        layered=compose_dtf(files, canvas, preview, [file.get("source_dpi") for file in order["files"]])
+                        layered=compose_dtf(files, canvas, preview)
                     artifacts={'png':db.artifact(job,'canvas.png',canvas)}
                     if not any(file.get('finished_canvas') for file in order['files']) and layered is not None:
                         artifacts['photoshop']=db.artifact(job,'canvas'+layered.suffix,layered)
@@ -254,11 +254,13 @@ def validate_source(direction,file,path):
     if direction=='dtf':
         if file.get('finished_canvas'):
             with tempfile.TemporaryDirectory() as work: preview_finished_canvas(path,Path(work)/'preview.png')
-        elif file.get('source_dpi') is not None: inspect_image(path,file['name'],file['source_dpi'])
         else:
             from print_bot.dtf_render import inspect_art
             from print_bot.core import UserError
-            try: inspect_art(path)
+            try:
+                info=inspect_art(path,file['name'])
+                if file['name'].lower().endswith(('.tif','.tiff')) and not info['transparent']:
+                    raise DtfError(f"{file['name']}: в растровом слое TIFF нет прозрачности (alpha). Экспортируйте TIF с прозрачным фоном; сайт не будет автоматически удалять белые пиксели, чтобы сохранить белые детали макета.")
             except UserError as error: raise DtfError(str(error)) from error
     if direction=='business': business_attachments([('',file['name'],path)])
 

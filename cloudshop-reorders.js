@@ -88,6 +88,39 @@
     }));
   };
 
+  window.cloudshopPrintNotice = function (title, text, failed = false) {
+    document.getElementById('printUploadNotice')?.remove();
+    const notice=document.createElement('aside');notice.id='printUploadNotice';notice.className='pb-toast';notice.setAttribute('role',failed?'alert':'status');
+    const heading=document.createElement('strong');heading.textContent=title;notice.append(heading);
+    const detail=document.createElement('p');detail.textContent=text;notice.append(detail);
+    const open=document.createElement('button');open.type='button';open.textContent='Открыть перезаказы';open.onclick=()=>{notice.remove();button.click();};notice.append(open);
+    const close=document.createElement('button');close.type='button';close.textContent='Закрыть';close.onclick=()=>notice.remove();notice.append(close);document.body.append(notice);
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const notification=new Notification(title,{body:text,tag:'cloudshop-print-upload',requireInteraction:failed});
+      notification.onclick=()=>{window.focus();button.click();notification.close();};
+    }
+  };
+  window.cloudshopPrintEnableNotifications = async function () {
+    if ('Notification' in window && Notification.permission === 'default') {
+      try { await Notification.requestPermission(); } catch { /* In-page alerts remain available. */ }
+    }
+  };
+  const pendingUploads=new Map();
+  window.cloudshopPrintTrack = function (id, filename) { pendingUploads.set(id,filename); };
+  async function checkUploads(){
+    if(!pendingUploads.size)return;
+    try{
+      const rows=result(await db.from('print_reorders').select('id,state,validation_problem').in('id',[...pendingUploads.keys()]));
+      for(const row of rows){
+        if(!['ready','rejected','cancelled'].includes(row.state))continue;
+        const filename=pendingUploads.get(row.id);pendingUploads.delete(row.id);
+        const failed=row.state!=='ready';
+        window.cloudshopPrintNotice(failed?'Файл не прошёл проверку':'Файл загружен успешно',failed?(row.validation_problem||filename+': загрузка отменена.'):filename+' — файл проверен и добавлен в очередь. Повторный заказ: '+row.id.slice(0,8),failed);
+      }
+    }catch{/* Continue polling; the uploader shows its own immediate result. */}
+  }
+  setInterval(checkUploads,5000);
+
   const announced=new Set();
   async function notifyProblems(){
     const account=typeof staffAccount==='undefined'?null:staffAccount;
@@ -111,11 +144,11 @@
     try {
       const allowed = result(await db.rpc('is_staff'));
       if (!allowed) throw new Error('Войдите в Клаудшоп как сотрудник.');
-      frame.src = './print-reorders.html?v=telegram-parity-20261207';
+      if (!frame.src) frame.src = './print-reorders.html?v=telegram-parity-20261207';
       modal.showModal();
     } catch (error) {
       alert(error.message);
     }
   });
-  modal.addEventListener('close', () => frame.removeAttribute('src'));
+  // Keep the iframe alive when the dialog closes; an in-flight chunk upload must continue.
 })();

@@ -1,7 +1,6 @@
 """Compose a 300 DPI DTF roll without cropping or mirroring the artwork."""
 
 from dataclasses import dataclass
-from math import isfinite
 
 from PIL import Image
 
@@ -47,24 +46,15 @@ class Artwork:
     height: int
 
 
-def inspect_image(path, name, override=None):
+def inspect_image(path, name):
     try:
-        with Image.open(path) as source:
-            if source.format not in {"PNG", "TIFF", "PSD"} or getattr(source, "n_frames", 1) != 1:
-                raise DtfError(f"{name}: экспортируйте макет в PNG или одностраничный TIFF.")
-            if source.width * source.height > MAX_SOURCE_PIXELS:
-                raise DtfError(f"{name}: макет слишком большой. Разделите его на отдельные принты.")
-            if override is not None and (type(override) is not int or not 36 <= override <= 2400):
-                raise DtfError(f"{name}: укажите действительный DPI от 36 до 2400.")
-            dpi = (override, override) if override is not None else source.info.get("dpi")
-            if not dpi or len(dpi) != 2 or not all(isfinite(float(v)) and float(v) > 0 for v in dpi):
-                raise DtfError(f"{name}: в файле нет DPI. Укажите исходный DPI в форме или пересохраните макет с DPI.")
-            width, height = (max(1, round(n * DPI / float(d))) for n, d in zip(source.size, dpi))
-            if width * height > MAX_SOURCE_PIXELS:
-                raise DtfError(f"{name}: физический размер слишком большой для ДТФ.")
-            if min(width, height) > WIDTH - 2 * MARGIN:
-                raise DtfError(f"{name}: ни одна сторона не помещается в рабочую ширину 55 см.")
-            return Artwork(path, width, height)
+        from print_bot.dtf_render import inspect_art
+        info = inspect_art(path, name)
+        if info['width'] * info['height'] > MAX_SOURCE_PIXELS:
+            raise DtfError(f"{name}: физический размер слишком большой для ДТФ.")
+        if min(info['width'], info['height']) > WIDTH - 2 * MARGIN:
+            raise DtfError(f"{name}: ни одна сторона не помещается в рабочую ширину 55 см.")
+        return Artwork(path, info['width'], info['height'])
     except (OSError, Image.DecompressionBombError) as error:
         raise DtfError(f"{name}: файл не читается. Экспортируйте его заново в PNG.") from error
 
@@ -98,7 +88,7 @@ def layout(items, gap):
     return bottom - gap + MARGIN, placed
 
 
-def compose_dtf(files, target, preview, overrides=None, valid=lambda: True, progress=None):
+def compose_dtf(files, target, preview, valid=lambda: True, progress=None):
     """Use exactly Telegram v0.17 nesting, streaming renderer and layered export."""
     import json
     import tempfile
@@ -115,13 +105,7 @@ def compose_dtf(files, target, preview, overrides=None, valid=lambda: True, prog
             items, sources, rows = [], {}, []
             for index, (name, source, count) in enumerate(files):
                 source=Path(source)
-                override=overrides[index] if overrides else None
-                if override is not None:
-                    if type(override) is not int or not 36<=override<=2400: raise DtfError("Проверьте исходный DPI.")
-                    normalized=Path(work)/f'{index}.png'
-                    with Image.open(source) as image: image.save(normalized,format="PNG",dpi=(override,override))
-                    source=normalized
-                info=inspect_art(source)
+                info=inspect_art(source,name)
                 rows.append({'id':index,'name':name,'copies':count,'path':source})
                 for copy in range(count):
                     key=f'{index}:{copy}';items.append(Print(key,info['width'],info['height']));sources[key]=source

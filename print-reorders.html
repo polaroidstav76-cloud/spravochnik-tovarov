@@ -14,7 +14,7 @@ article[data-partner]{border:1px solid color-mix(in srgb,var(--partner) 35%,whit
 article progress{accent-color:var(--partner)}
 .order-error,#queue-error{color:#a51924;font-weight:650}
 #message.error{color:#a51924}
-.copy{flex-wrap:wrap}.copy .dtf-dpi{width:110px}
+.copy{flex-wrap:wrap}
 </style>
 <header>Клаудшоп / Производство</header>
 <main>
@@ -124,11 +124,6 @@ function fileFields() {
       input.setAttribute('aria-label', 'Копии для ' + file.name);
       input.dataset.copies = '';
       label.append(input);
-      const dpi = document.createElement('input');
-      Object.assign(dpi,{type:'number',min:36,max:2400,placeholder:'Исходный DPI',value:resumed?.files[index]?.source_dpi ?? ''});
-      dpi.setAttribute('aria-label','Исходный DPI для ' + file.name);
-      dpi.className = 'dtf-dpi';
-      label.append(dpi);
     }
     $('copies').append(label);
   });
@@ -423,17 +418,14 @@ $('undo-upload').onclick=async()=>{
 };
 $('form').onsubmit = async event => {
   event.preventDefault();
+  if(window.parent!==window&&window.parent.cloudshopPrintEnableNotifications)window.parent.cloudshopPrintEnableNotifications();
   const files = [...selectedFiles];
   try{await checkFiles(files,$('direction').value,Number($('sides').value));}catch(error){message(error.message,true);return;}
   const copies = [...$('copies').querySelectorAll('[data-copies]')];
-  const dpi = [...$('copies').querySelectorAll('.dtf-dpi')];
   const id = resumed?.id ?? crypto.randomUUID().replaceAll('-', '');
   const draft = {id, branch:$('branch').value, direction:$('direction').value,
     sides:Number($('sides').value), quantity:Number($('quantity').value),
     files:files.map((file, index) => ({name:file.name, size:file.size, copies:Number(copies[index]?.value ?? 1)}))};
-  draft.files.forEach((file,index) => {
-    if (dpi[index]?.value) file.source_dpi = Number(dpi[index].value);
-  });
   if (draft.direction === 'dtf' && $('finished-canvas').checked) {
     if (files.length !== 1 || !/\.png$/i.test(files[0].name)) {
       message('Для готового холста выберите один PNG.', true);
@@ -466,6 +458,7 @@ $('form').onsubmit = async event => {
           completed+=file.size;
         }
         await api('/'+current.id+'/finish',post({}));
+        if(window.parent!==window&&window.parent.cloudshopPrintTrack)window.parent.cloudshopPrintTrack(current.id,packet.files.map(file=>file.name).join(', '));
       }else if(!['ready','validating'].includes(order.state))throw Error('Заказ отменён или отклонён. Создайте новый.');
       resumed=null;
     }
@@ -488,6 +481,7 @@ $('form').onsubmit = async event => {
     message('Макеты сохранены в очереди.');
   } catch (error) {
     message(error.message + ' Проверьте требования к файлам. Прерванную загрузку можно продолжить из очереди.', true);
+    if(window.parent!==window&&window.parent.cloudshopPrintNotice)window.parent.cloudshopPrintNotice('Не удалось загрузить файл',error.message,true);
   } finally {
     controls.forEach(control => {control.disabled = false;});
     progress.hidden = true;

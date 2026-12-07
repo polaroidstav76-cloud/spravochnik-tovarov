@@ -1,5 +1,5 @@
 (()=>{
- const notice=document.createElement('aside');notice.hidden=true;notice.style.cssText='position:fixed;right:18px;bottom:20px;max-width:420px;z-index:99990;padding:18px;background:#fff4cb;color:#352b08;border:2px solid #dfaa21;border-radius:16px;box-shadow:0 8px 35px #0003';notice.setAttribute('role','alert');document.body.append(notice);
+ const notice=document.createElement('aside');notice.hidden=true;notice.style.cssText='position:fixed;right:18px;top:20px;max-width:420px;z-index:2147483647;padding:18px;background:#fff4cb;color:#352b08;border:2px solid #dfaa21;border-radius:16px;box-shadow:0 8px 35px #0003';notice.setAttribute('role','alert');document.body.append(notice);
  let busy=false,context='';
  async function poll(){
   const s=typeof salesSession!=='undefined'?salesSession:null,a=typeof staffAccount!=='undefined'?staffAccount:null;

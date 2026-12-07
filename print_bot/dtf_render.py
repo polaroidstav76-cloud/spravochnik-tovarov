@@ -46,8 +46,10 @@ def read_art(path):
             if image.width*image.height>MAX_IMAGE_PIXELS:raise UserError('Слишком большой исходный растр. Разделите макет на отдельные принты.')
             dpi=psd_dpi(path) if image.format=='PSD' else image.info.get('dpi')
             if not dpi or len(dpi)<2 or any(not math.isfinite(float(v)) or float(v)<=0 for v in dpi[:2]):
-                raise UserError('В файле не указан DPI. Пересохраните макет в нужном физическом размере с разрешением 300 dpi.')
+                raise UserError('В файле не указан DPI. Укажите 300 dpi в параметрах экспорта и сохраните макет заново.')
             dpi=tuple(map(float,dpi[:2]))
+            if any(abs(value-DPI)>=1 for value in dpi):
+                raise UserError(f'В файле указано {dpi[0]:g} × {dpi[1]:g} dpi, требуется 300 × 300 dpi. Пересохраните макет с правильным разрешением.')
             orientation=image.getexif().get(274,1)
             original=image
             image=ImageOps.exif_transpose(original);original.close()
@@ -63,9 +65,15 @@ def read_art(path):
         if 'image' in locals():image.close()
         raise UserError('Не удалось прочитать изображение ДТФ. Сохраните обычный однослойный PNG/TIF с DPI 300.') from None
 
-def inspect_art(path):
-    image,dpi,size=read_art(path)
+def inspect_art(path,name=None):
+    try:image,dpi,size=read_art(path)
+    except UserError as error:
+        if name:raise UserError(f'{name}: {error}') from error
+        raise
     try:return {'width':size[0],'height':size[1],'width_cm':size[0]/DPI*2.54,'height_cm':size[1]/DPI*2.54,'dpi':dpi,'transparent':'A' in image.getbands() or 'transparency' in image.info}
+    except UserError as error:
+        if name:raise UserError(f'{name}: {error}') from error
+        raise
     finally:image.close()
 
 def write_chunk(file,kind,data):
@@ -86,7 +94,10 @@ def render_png(destination,layout,sources,valid=lambda:True,progress=None):
                 try:
                     profile=image.info.get('icc_profile')
                     if profile:
-                        try:rgba=ImageCms.profileToProfile(image,ImageCms.ImageCmsProfile(io.BytesIO(profile)),ImageCms.createProfile('sRGB'),outputMode='RGBA')
+                        try:
+                            original=image.convert('RGBA');alpha=original.getchannel('A')
+                            converted=ImageCms.profileToProfile(image,ImageCms.ImageCmsProfile(io.BytesIO(profile)),ImageCms.createProfile('sRGB'),outputMode='RGB')
+                            converted.putalpha(alpha);original.close();alpha.close();rgba=converted
                         except Exception:raise UserError('Не удалось преобразовать цветовой профиль. Сохраните принт в RGB sRGB.') from None
                     else:rgba=image.convert('RGBA')
                     if rgba.size!=size:
