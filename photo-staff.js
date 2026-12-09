@@ -48,7 +48,7 @@ ${url}
    const drawQR=()=>{
     const b=state.branches.find(x=>x.slug===select.value);if(!b)return;
     const url=new URL('photos.html',location.href);url.searchParams.set('branch',b.slug);url.hash='';qrBox.replaceChildren();linkBox(url.href,qrBox);
-    const code=qrcode(0,'M');code.addData(url.href);code.make();const data=code.createDataURL(5,16),img=el('img',null,{src:data,alt:'QR: загрузить фото · '+b.name,width:'220',height:'220'});const wrap=el('div',null,{class:'photo-qr'});wrap.append(img);qrBox.append(wrap);
+    const code=qrcode(0,'M');code.addData(url.href);code.make();const canvas=document.createElement('canvas'),count=code.getModuleCount(),scale=5,margin=16;canvas.width=canvas.height=count*scale+margin*2;const paint=canvas.getContext('2d');paint.fillStyle='#fff';paint.fillRect(0,0,canvas.width,canvas.height);paint.fillStyle='#000';for(let row=0;row<count;row++)for(let col=0;col<count;col++)if(code.isDark(row,col))paint.fillRect(margin+col*scale,margin+row*scale,scale,scale);const data=canvas.toDataURL('image/png'),img=el('img',null,{src:data,alt:'QR: загрузить фото · '+b.name,width:'220',height:'220'});const wrap=el('div',null,{class:'photo-qr'});wrap.append(img);qrBox.append(wrap);
     const save=el('a','Скачать QR-код PNG',{href:data,download:'Фото-'+b.name.replace(/[/\\]/g,'-')+'.png',class:'photo-button'});qrBox.append(save);
    };select.onchange=drawQR;drawQR();
    if(state.admin)settings();
