@@ -4,7 +4,7 @@
  const call=(action,data={})=>api(action,{...data,token});
  const notify=()=>window.dispatchEvent(new Event('photo:refresh'));
  const key=id=>'photo-crop:'+token+':'+id;
- const same=(a,b)=>JSON.stringify(Object.entries(a||{}).sort())===JSON.stringify(Object.entries(b||{}).sort());
+ const same=(a,b)=>JSON.stringify(Object.entries(a||{}).filter(([,v])=>v!==undefined).sort())===JSON.stringify(Object.entries(b||{}).filter(([,v])=>v!==undefined).sort());
  function savedDraft(id){try{return JSON.parse(localStorage.getItem(key(id))||'null');}catch{return null;}}
  const previews=new Map();
  async function loadPreview(node,file,t){try{const k=t+':'+file.id;let pending=previews.get(k);if(!pending){pending=(async()=>{let b=await local.get(t,file.id,'preview640');if(!b){let original=(await local.get(t,file.id,'original'))?.file;if(!original){const r=await api('crop_source',{id:file.id,token:t});const response=await fetch(r.href);if(!response.ok)throw Error('Фото пока недоступно');original=await response.blob();if(original.size!==Number(file.size))throw Error('Фото загрузилось не полностью');await local.put(t,file.id,'original',{file:original,pending:false,group_id:file.group_id}).catch(()=>{});}const img=await crop.image(original),c=document.createElement('canvas'),k=Math.min(1,640/Math.max(img.naturalWidth,img.naturalHeight));c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));c.getContext('2d').drawImage(img,0,0,c.width,c.height);b=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));c.width=c.height=1;if(b)await local.put(t,file.id,'preview640',b).catch(()=>{});}return b;})();previews.set(k,pending);}const blob=await pending;if(blob&&node.isConnected){const url=URL.createObjectURL(blob);node.onload=node.onerror=()=>URL.revokeObjectURL(url);node.src=url;}}catch{previews.delete(t+':'+file.id);node.alt='Нажмите, чтобы открыть фотографию';}}
@@ -15,9 +15,10 @@
  async function applyNewBatch(){if(!batch||batchBusy||editor)return;const files=manifest.files.filter(f=>f.status==='ready'&&!batch.done.includes(f.id));if(!files.length)return;batchBusy=true;batchError='';render();try{for(const f of files){if(editor)break;await runSave(f,async()=>{let original=(await local.get(token,f.id,'original'))?.file;if(!original){const src=await call('crop_source',{id:f.id}),res=await fetch(src.href);if(!res.ok)throw Error('Не удалось открыть фото для применения общих настроек');original=await res.blob();if(original.size!==Number(f.size))throw Error('Фото загрузилось не полностью');}const picture=await crop.image(original),settings=crop.clamp(picture,{...crop.defaults(picture),...batch.settings});for(const k of Object.keys(settings))if(settings[k]===undefined)delete settings[k];const draft=await call('crop_draft',{id:f.id,revision:f.crop_revision||0,settings});f.crop_revision=draft.revision;f.crop_draft=settings;const output=await crop.jpeg(picture,settings),rid=crypto.randomUUID(),slot=await call('crop_reserve',{id:f.id,render_id:rid,settings,width:output.width,height:output.height,size:output.blob.size});if(!slot.ready)await put(slot.href,output.blob,()=>{});await call('crop_complete',{id:f.id,render_id:rid});f.render_id=rid;f.render_settings=settings;localStorage.setItem(key(f.id),JSON.stringify({settings,revision:f.crop_revision,unsynced:false}));batch.done.push(f.id);saveBatch();});}}catch(e){batchError=e.message;}finally{batchBusy=false;render();if(!batchError&&manifest.files.some(f=>f.status==='ready'&&!batch.done.includes(f.id)))queueMicrotask(applyNewBatch);}}
  let removing=0;
  const saveTails=new Map(),savePending=new Map(),saveFailures=new Map(),latestFiles=new Map();
+ const transient=e=>e.status!==409&&(!e.status||e.status===408||e.status===429||e.status>=500);
  const background=el('div',null,{class:'photo-background-status',role:'status',hidden:true});document.getElementById('photoApp').after(background);
- function showBackground(){const n=[...savePending.values()].reduce((a,b)=>a+b,0),active=n||batchBusy||removing||!!(batch&&manifest?.files.some(f=>f.status==='ready'&&!batch.done.includes(f.id)));PhotoLinks.cropsPending=!!active||saveFailures.size>0;background.hidden=!PhotoLinks.cropsPending;background.replaceChildren();if(active)background.append(el('strong',removing?'Удаляем фото из заказа…':'Сохраняем фотографии…'),el('p','Можно продолжать работу. Не закрывайте сайт, пока загрузка не закончится.'));if(saveFailures.size){background.append(el('p','Не все изменения загрузились. Черновики сохранены на устройстве. Откройте фото, чтобы повторить сохранение.'));background.append(el('p',[...saveFailures.values()][0]));}window.dispatchEvent(new Event('photo:saving'));}
- function runSave(file,fn){savePending.set(file.id,(savePending.get(file.id)||0)+1);showBackground();const tail=(saveTails.get(file.id)||Promise.resolve()).catch(()=>{}).then(async()=>{await fn();latestFiles.set(file.id,{crop_revision:file.crop_revision,crop_draft:file.crop_draft,render_id:file.render_id,render_settings:file.render_settings});saveFailures.delete(file.id);}).catch(e=>{saveFailures.set(file.id,e.message);throw e;}).finally(()=>{savePending.set(file.id,Math.max(0,(savePending.get(file.id)||1)-1));showBackground();notify();});saveTails.set(file.id,tail);tail.catch(()=>{});return tail;}
+ function showBackground(){const n=[...savePending.values()].reduce((a,b)=>a+b,0),active=n||batchBusy||removing||!!(batch&&manifest?.files.some(f=>f.status==='ready'&&!batch.done.includes(f.id)));PhotoLinks.cropsPending=!!active||saveFailures.size>0;background.hidden=!PhotoLinks.cropsPending;background.replaceChildren();if(active)background.append(el('strong',removing?'Удаляем фото из заказа…':'Сохраняем фотографии…'),el('p','Можно продолжать работу. Не закрывайте сайт, пока загрузка не закончится.'));if(saveFailures.size){background.append(el('p','Не все изменения загрузились. Фото и настройки сохранены. Повторите сохранение — выбирать фото заново не нужно.'));background.append(el('p',[...saveFailures.values()][0]),button('Повторить сохранение',()=>recoverAll().catch(e=>background.append(el('p',e.message)))));for(const id of saveFailures.keys()){const f=manifest?.files.find(f=>f.id===id);if(f)background.append(button('Открыть: '+f.name,()=>openEditor(f)));}}window.dispatchEvent(new Event('photo:saving'));}
+ function runSave(file,fn){savePending.set(file.id,(savePending.get(file.id)||0)+1);showBackground();const tail=(saveTails.get(file.id)||Promise.resolve()).catch(()=>{}).then(async()=>{for(let attempt=0;;attempt++){try{await fn();break;}catch(e){if(!transient(e)||attempt>=2)throw e;await new Promise(r=>setTimeout(r,1000*(attempt+1)));}}latestFiles.set(file.id,{crop_revision:file.crop_revision,crop_draft:file.crop_draft,render_id:file.render_id,render_settings:file.render_settings});saveFailures.delete(file.id);}).catch(e=>{saveFailures.set(file.id,e.message);throw e;}).finally(()=>{savePending.set(file.id,Math.max(0,(savePending.get(file.id)||1)-1));showBackground();notify();});saveTails.set(file.id,tail);tail.catch(()=>{});return tail;}
  window.addEventListener('beforeunload',e=>{if(PhotoLinks.cropsPending){e.preventDefault();e.returnValue='';}});
  function render(){panel.replaceChildren();panel.hidden=!batchError;if(batchError)panel.append(el('p',batchError,{class:'photo-error'}),button('Повторить применение',applyNewBatch));showBackground();}
  PhotoLinks.removePhoto=async id=>{if(!confirm('Удалить это фото из заказа?'))return false;const file=manifest.files.find(f=>f.id===id);if(!file)return false;removing++;showBackground();try{if(editor?.dataset.fileId===id)editor._stopForDelete?.();if(saveTails.has(id))await saveTails.get(id).catch(()=>{});await call('remove_photo',{id,operation_id:file.removeOperation||(file.removeOperation=crypto.randomUUID())});for(const kind of ['original','preview640','render'])await local.remove(token,id,kind).catch(()=>{});localStorage.removeItem(key(id));saveFailures.delete(id);latestFiles.delete(id);previews.delete(token+':'+id);if(batch&&!batch.done.includes(id)){batch.done.push(id);saveBatch();}window.dispatchEvent(new CustomEvent('photo:removed',{detail:id}));showBackground();notify();return true;}finally{removing--;showBackground();}};
@@ -36,7 +37,7 @@
   dialog._stopForDelete=()=>{removed=true;dirty=false;dispose();};
   function close(){persist();clearTimeout(timer);runSave(file,saveOutput);dispose();}
   function move(step){const files=manifest.files.filter(f=>f.status==='ready'),next=files[files.findIndex(f=>f.id===file.id)+step];if(!next)return;persist();clearTimeout(timer);runSave(file,saveOutput);dispose();openEditor(next);}
-  retry=setInterval(()=>{if(dirty&&!conflict&&!busy)runSave(file,saveOutput);},6000);window.addEventListener('pagehide',persist);dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
+  retry=setInterval(()=>{if((dirty||saveFailures.has(file.id))&&!conflict&&!busy&&!savePending.get(file.id))runSave(file,saveOutput);},6000);window.addEventListener('pagehide',persist);dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
   try{
    if(saveTails.has(file.id)){await saveTails.get(file.id).catch(()=>{});const latest=latestFiles.get(file.id);if(latest&&(latest.crop_revision||0)>=(file.crop_revision||0))Object.assign(file,latest);revision=file.crop_revision||0;lastSynced=JSON.stringify(file.crop_draft);}
    let blob=(await local.get(token,file.id,'original').catch(()=>null))?.file;if(!blob){const r=await call('crop_source',{id:file.id}),response=await fetch(r.href,{cache:'no-store'});if(!response.ok)throw Error('Не удалось открыть оригинал. Повторите ещё раз.');blob=await response.blob();if(blob.size!==Number(file.size))throw Error('Оригинал загрузился не полностью. Повторите ещё раз.');await local.put(token,file.id,'original',{file:blob,pending:false,group_id:file.group_id}).catch(()=>{});}
@@ -66,7 +67,44 @@
    redraw();changed();
   }catch(e){message.textContent=e.message;dialog.append(button('Закрыть',()=>{dispose();notify();}));}
  }
- PhotoLinks.beforePhotoFinish=()=>{if(PhotoLinks.cropsPending)throw Error('Фото ещё сохраняются. Не закрывайте сайт и дождитесь окончания.');if(batchBusy||batch&&manifest?.files.some(f=>f.status==='ready'&&!batch.done.includes(f.id)))throw Error('Дождитесь применения общих настроек к фотографиям. При ошибке нажмите «Повторить применение».');if(PhotoLinks.cropsPending)throw Error('Фото ещё сохраняются. Дождитесь окончания загрузки, не закрывая сайт.');if(manifest?.files.some(f=>{const d=savedDraft(f.id);return d?.settings&&!same(d.settings,f.render_settings);}))throw Error('Есть незавершённая обработка. Откройте фото, чтобы повторить сохранение, либо верните оригинал.');};
+ // The manifest may arrive before a completed crop upload. Reconcile confirmed snapshots
+ // immediately, then fetch the current server state before final submission.
+ function reconcile(){for(const id of saveFailures.keys())if(!manifest?.files.some(f=>f.id===id))saveFailures.delete(id);for(const f of manifest?.files||[]){const latest=latestFiles.get(f.id);if(latest&&(latest.crop_revision||0)>=(f.crop_revision||0))Object.assign(f,latest);}}
+ function recoverySettings(f){
+  const d=savedDraft(f.id);if(d?.unsynced&&!same(d.settings,f.crop_draft)&&Number(d.revision)!==Number(f.crop_revision||0)){const e=Error('Фото «'+f.name+'» изменено в другой вкладке. Откройте его и выберите нужный черновик.');e.status=409;throw e;}
+  if(d?.settings&&(Number(d.revision||0)>=Number(f.crop_revision||0)||same(d.settings,f.crop_draft))&&!same(d.settings,f.render_settings))return d.settings;
+  return f.crop_draft&&!same(f.crop_draft,f.render_settings)?f.crop_draft:null;
+ }
+ async function recoverFile(file){
+  const settings=recoverySettings(file);if(!settings)return;
+  let original=(await local.get(token,file.id,'original').catch(()=>null))?.file;
+  if(!original){const src=await call('crop_source',{id:file.id}),res=await fetch(src.href);if(!res.ok)throw Error('Не удалось открыть фото «'+file.name+'». Повторите сохранение.');original=await res.blob();if(original.size!==Number(file.size))throw Error('Фото загрузилось не полностью');}
+  const img=await crop.image(original),snapshot=crop.clamp(img,structuredClone(settings));
+  if(!same(snapshot,file.crop_draft)){const d=await call('crop_draft',{id:file.id,revision:file.crop_revision||0,settings:snapshot});file.crop_revision=d.revision;file.crop_draft=snapshot;}
+  // Reuse a rendered JPEG after an interrupted transfer instead of recompressing it.
+  let output=await local.get(token,file.id,'render').catch(()=>null);
+  if(!output||!same(output.settings,snapshot)){output={...await crop.jpeg(img,snapshot),settings:snapshot,render_id:crypto.randomUUID()};await local.put(token,file.id,'render',output).catch(()=>{});}
+  const slot=await call('crop_reserve',{id:file.id,render_id:output.render_id,settings:snapshot,width:output.width,height:output.height,size:output.blob.size});
+  if(!slot.ready)await put(slot.href,output.blob,()=>{});await call('crop_complete',{id:file.id,render_id:output.render_id});
+  file.render_id=output.render_id;file.render_settings=snapshot;localStorage.setItem(key(file.id),JSON.stringify({settings:snapshot,revision:file.crop_revision,unsynced:false}));await local.remove(token,file.id,'render').catch(()=>{});
+ }
+ let recovering=null;
+ async function recoverAll(){if(recovering)return recovering;recovering=(async()=>{
+  if(editor)throw Error('Закройте окно фото кнопкой «Готово» и дождитесь сохранения.');
+  await Promise.allSettled([...saveTails.values()]);
+  // Fetch before recovery: never overwrite a newer revision using a stale local manifest.
+  manifest=await call('manifest');
+  for(const file of manifest.files.filter(f=>f.status==='ready')){
+   let settings;try{settings=recoverySettings(file);}catch(e){saveFailures.set(file.id,e.message);showBackground();throw e;}
+   if(settings)await runSave(file,()=>recoverFile(file));else saveFailures.delete(file.id);
+  }
+  reconcile();showBackground();notify();
+ })();try{return await recovering;}finally{recovering=null;}}
+ PhotoLinks.beforePhotoFinish=async()=>{
+  await recoverAll();
+  if(batchBusy||batch&&manifest?.files.some(f=>f.status==='ready'&&!batch.done.includes(f.id)))throw Error('Дождитесь применения общих настроек к фотографиям. При ошибке нажмите «Повторить применение».');
+  if(PhotoLinks.cropsPending)throw Error('Фото ещё сохраняются. Не закрывайте сайт и дождитесь окончания.');
+ };
  window.addEventListener('photo:edit',e=>{const file=manifest?.files.find(f=>f.id===e.detail&&f.status==='ready');if(file)openEditor(file);});
- window.addEventListener('photo:manifest',e=>{token=location.hash.slice(1);manifest=e.detail;editor?._refresh?.();if(!batch){try{batch=JSON.parse(localStorage.getItem('photo-batch:'+token)||'null');}catch{}}render();applyNewBatch();});
+ window.addEventListener('photo:manifest',e=>{token=location.hash.slice(1);manifest=e.detail;reconcile();editor?._refresh?.();if(!batch){try{batch=JSON.parse(localStorage.getItem('photo-batch:'+token)||'null');}catch{}}render();applyNewBatch();});
 })();

@@ -1,13 +1,13 @@
 const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs');
 const base='http://127.0.0.1:8795',token='c'.repeat(64),profile='/tmp/cloudshop-crop-test-'+process.pid;
-let cropDelay=0;let original,sourceReads=0,uploaded,offlineDraft=false,originalsFail=false,originalUploads=[];
+let cropDelay=0,cropFailures=0,finishCalls=0;let original,sourceReads=0,uploaded,offlineDraft=false,originalsFail=false,originalUploads=[];
 const f={id:'11111111-1111-4111-8111-111111111111',group_id:'g1',name:'Горизонтальное.png',size:0,status:'ready',crop_revision:0,crop_draft:null,render_id:null,render_settings:null};
 const state={id:'o1',branch:'Тухачевского 26/4',phone_hint:'1234',order_number:'',source:'staff',status:'uploading',mode:'same',comment:'',groups:[{id:'g1',label:'Фотографии',position:1}],files:[f],configured:true,crop_enabled:false,crop_count:0};
 let renders={};
 async function context(){const ctx=await chromium.launchPersistentContext(profile,{executablePath:'/usr/bin/chromium',headless:true,viewport:{width:390,height:844},args:['--no-sandbox']});
  await ctx.route('**/download.disk.yandex.net/original',async r=>{sourceReads++;await r.fulfill({status:200,contentType:'image/png',body:original,headers:{'Access-Control-Allow-Origin':'*'}});});
  await ctx.route('**/upload.disk.yandex.net/originals/**',async r=>{if(originalsFail){await r.abort();return;}originalUploads.push(r.request().postDataBuffer());await r.fulfill({status:201,body:'',headers:{'Access-Control-Allow-Origin':'*'}});});
- await ctx.route('**/upload.disk.yandex.net/crop/**',async r=>{uploaded=r.request().postDataBuffer();if(cropDelay)await new Promise(r=>setTimeout(r,cropDelay));await r.fulfill({status:201,body:''});});
+ await ctx.route('**/upload.disk.yandex.net/crop/**',async r=>{uploaded=r.request().postDataBuffer();if(cropFailures-->0){await r.abort();return;}if(cropDelay)await new Promise(r=>setTimeout(r,cropDelay));await r.fulfill({status:201,body:''});});
  await ctx.route('**/functions/v1/photo-links',async r=>{if(r.request().method()==='OPTIONS'){await r.fulfill({status:204,headers:{'Access-Control-Allow-Origin':base,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'content-type'}});return;}const {action,data:d}=r.request().postDataJSON();let out={ok:true};
   const target=state.files.find(x=>x.id===d.id)||f;
   switch(action){case 'manifest':out=state;break;case 'reserve':if(!state.files.some(x=>x.id===d.id))state.files.push({...d,status:'pending'});out={href:'https://upload.disk.yandex.net/originals/'+d.id};break;case 'complete_file':state.files.find(x=>x.id===d.id).status='ready';break;case 'crop_enable':state.crop_enabled=true;break;case 'crop_source':out={href:'https://download.disk.yandex.net/original'};break;
@@ -15,7 +15,7 @@ async function context(){const ctx=await chromium.launchPersistentContext(profil
    case 'crop_reserve':renders[d.render_id]=d;out={href:'https://upload.disk.yandex.net/crop/'+d.render_id};break;
    case 'crop_complete':target.render_id=d.render_id;target.render_settings=renders[d.render_id].settings;state.crop_count=1;break;
    case 'remove_photo':state.files=state.files.filter(x=>x.id!==d.id);break;case 'crop_clear':target.render_id=target.crop_draft=target.render_settings=null;target.crop_revision=(target.crop_revision||0)+1;state.crop_count=0;break;
-   case 'download':out={href:'https://download.disk.yandex.net/ready.zip'};break;
+   case 'finish':finishCalls++;state.status='complete';break;case 'download':out={href:'https://download.disk.yandex.net/ready.zip'};break;
   }await r.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':base},body:JSON.stringify(out)});
  });return ctx;}
 function jpegMeta(bytes){let i=2,w,h,dpi;while(i+4<bytes.length&&bytes[i]===255){let mark=bytes[i+1],len=bytes.readUInt16BE(i+2);if(mark===0xda)break;if(mark===0xe0&&bytes.toString('ascii',i+4,i+9)==='JFIF\0')dpi=[bytes[i+11],bytes.readUInt16BE(i+12),bytes.readUInt16BE(i+14)];if([0xc0,0xc1,0xc2].includes(mark)){h=bytes.readUInt16BE(i+5);w=bytes.readUInt16BE(i+7);}i+=2+len;}return {w,h,dpi};}
@@ -53,6 +53,25 @@ function jpegMeta(bytes){let i=2,w,h,dpi;while(i+4<bytes.length&&bytes[i]===255)
  for(let i=0;i<60&&!state.files.at(-1).render_id;i++)await page.waitForTimeout(250);assert.equal(state.files.at(-1).render_settings?.fit,'blur','bulk settings automatically apply to later uploads');
 
  await page.waitForFunction(()=>!PhotoLinks.cropsPending);page.once('dialog',d=>d.accept());await page.locator('.photo-tile-item').last().getByRole('button',{name:'Удалить',exact:true}).click();for(let i=0;i<30&&state.files.some(x=>x.id==='33333333-3333-4333-8333-333333333333');i++)await page.waitForTimeout(100);assert.equal(state.files.some(x=>x.id==='33333333-3333-4333-8333-333333333333'),false,'client can remove an unwanted ready photo');
+ await page.waitForFunction(()=>!PhotoLinks.cropsPending);
+ // A late manifest response must not make a confirmed render appear unfinished.
+ await page.evaluate(stale=>window.dispatchEvent(new CustomEvent('photo:manifest',{detail:stale})),{...state,files:state.files.map(x=>({...x,render_settings:null,render_id:null}))});
+ await page.evaluate(()=>PhotoLinks.beforePhotoFinish());
+ assert.equal(finishCalls,0,'Preflight does not finish behind the client’s back');
+ // Recover a JPEG whose draft reached the server but whose transfer was interrupted.
+ const desired={...f.crop_draft,fit:'white'};f.crop_draft=desired;f.crop_revision++;
+ await page.evaluate(({token,id,settings,revision})=>localStorage.setItem('photo-crop:'+token+':'+id,JSON.stringify({settings,revision,unsynced:false})),{token,id:f.id,settings:desired,revision:f.crop_revision});
+ await page.reload();await page.locator('#photoFinish').waitFor();cropFailures=2;
+ await page.getByRole('button',{name:'Завершить загрузку фото',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('.photo-success'),{},{timeout:30000});
+ assert.equal(finishCalls,1,'Final submission awaits recovery and successful upload');assert.equal(f.render_settings.fit,'white','The client crop survives recovery');
+ // A cache from an older revision does not block a newer server render or replace it.
+ await page.evaluate(({token,id,revision})=>localStorage.setItem('photo-crop:'+token+':'+id,JSON.stringify({settings:{format:'10x15',zoom:5},revision:revision-1,unsynced:false})),{token,id:f.id,revision:f.crop_revision});
+ await page.evaluate(()=>PhotoLinks.beforePhotoFinish());assert.equal(f.render_settings.fit,'white');
+ // A real conflicting local edit must remain protected instead of being silently dropped.
+ await page.evaluate(({token,id,revision})=>localStorage.setItem('photo-crop:'+token+':'+id,JSON.stringify({settings:{format:'10x15',zoom:5},revision:revision-1,unsynced:true})),{token,id:f.id,revision:f.crop_revision});
+ const conflict=await page.evaluate(async()=>{try{await PhotoLinks.beforePhotoFinish();return '';}catch(e){return e.message;}});assert.match(conflict,/другой вкладке/);assert.equal(finishCalls,1);
+ await page.evaluate(({token,id})=>localStorage.removeItem('photo-crop:'+token+':'+id),{token,id:f.id});
  state.status='complete';await page.reload();await page.waitForTimeout(400);assert.equal(await page.getByRole('button',{name:'Обрезать фото и добавить поля',exact:true}).count(),0,'no crop offer on completed/main screen');
- await ctx.close();fs.rmSync(profile,{recursive:true,force:true});console.log('PASS crop: optional per-photo editor, automatic landscape, rotation, browser restart with unsaved draft/original, JPG pixel dimensions and 300 dpi, Polaroid frames, 11 formats, original retention and mobile layout.');
+ await ctx.close();fs.rmSync(profile,{recursive:true,force:true});console.log('PASS crop: optional per-photo editor, automatic landscape, rotation, browser restart with unsaved draft/original, JPG pixel dimensions and 300 dpi, Polaroid frames, 11 formats, original retention, mobile layout, stale manifests, automatic finish recovery with interrupted transfer, stale cache and protected conflicting edits.');
 })().catch(e=>{console.error(e);process.exit(1)});

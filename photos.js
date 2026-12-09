@@ -1,6 +1,6 @@
 (async()=>{
  const {api,el,button,size,validPhoto,put}=PhotoLinks,app=document.getElementById('photoApp'),error=document.getElementById('photoError');
- let offlineAdvice=false;let token=location.hash.slice(1),manifest=null,queue=[],working=false,active=0,modeBusy=false,currentGroup='',commentDraft=null,renderVersion=0,persisting=0;
+ let offlineAdvice=false;let token=location.hash.slice(1),manifest=null,queue=[],working=false,finishing=false,active=0,modeBusy=false,currentGroup='',commentDraft=null,renderVersion=0,persisting=0;
  const params=new URLSearchParams(location.search),slug=params.get('branch');
  function fail(e){error.textContent=e.message||String(e);error.hidden=false;error.scrollIntoView({block:'nearest'});}
  function clearError(){error.hidden=true;}
@@ -58,7 +58,7 @@
   }
   const label=el('label','Комментарий к заказу (необязательно)',{for:'photoComment'}),comment=el('textarea',null,{id:'photoComment',maxlength:'3000',rows:'3',placeholder:'Например: печатать без полей…'});comment.value=commentDraft??manifest.comment;comment.oninput=()=>commentDraft=comment.value;app.append(label,comment);
   const bar=el('div',null,{class:'photo-sticky'}),summary=el('p','',{id:'photoUploadSummary',class:'photo-muted'});
-  const finish=action('Завершить загрузку фото',async()=>{if(working||queue.some(f=>f.state==='error'))throw new Error('Дождитесь загрузки фото. Файлы с ошибкой можно повторить или исключить.');PhotoLinks.beforePhotoFinish?.();await call('finish',{comment:comment.value});commentDraft=null;queue=[];await refresh();document.querySelector('.photo-success')?.scrollIntoView({behavior:'smooth',block:'start'});document.querySelector('.photo-success')?.setAttribute('tabindex','-1');document.querySelector('.photo-success')?.focus({preventScroll:true});},true);finish.id='photoFinish';
+  const finish=action('Завершить загрузку фото',async()=>{if(finishing)return;if(working||queue.some(f=>f.state==='error'))throw new Error('Дождитесь загрузки фото. Файлы с ошибкой можно повторить или исключить.');finishing=true;updateSummary();try{await PhotoLinks.beforePhotoFinish?.();await call('finish',{comment:comment.value});commentDraft=null;queue=[];await refresh();document.querySelector('.photo-success')?.scrollIntoView({behavior:'smooth',block:'start'});document.querySelector('.photo-success')?.setAttribute('tabindex','-1');document.querySelector('.photo-success')?.focus({preventScroll:true});}finally{finishing=false;updateSummary();}},true);finish.id='photoFinish';
   bar.append(summary,finish);app.append(bar);updateSummary();
  }
  function renderGroup(g){
@@ -95,7 +95,7 @@
   if(rejected.length)fail(new Error('Не добавлены: '+rejected.slice(0,5).join(', ')+'. Нужен поддерживаемый формат фото, до 512 МБ, имя до 180 символов.'));
   pump();
  }
- function updateSummary(){const e=document.getElementById('photoUploadSummary');if(e){const saved=readyFiles().length+queue.filter(f=>f.state==='ready'&&!manifest.files.some(x=>x.id===f.id&&x.status==='ready')).length;const added=readyFiles().filter(f=>!f.batch_id).length+queue.filter(f=>f.state==='ready'&&!manifest.files.some(x=>x.id===f.id&&x.status==='ready')).length;e.textContent=(manifest.archives?.length?'В новый архив: '+added+' фото · всего в ссылке '+saved:'Сохранено '+saved+' фото')+(working?' · загружается '+active:'')+(queue.some(f=>f.state==='error')?' · есть незагруженные файлы':'');}const finish=document.getElementById('photoFinish');if(finish)finish.disabled=working||PhotoLinks.cropsPending||queue.some(f=>f.state==='error')||manifest.files.some(f=>f.status==='pending'&&!queue.some(q=>q.id===f.id&&q.state==='ready'))||readyFiles().length+queue.filter(f=>f.state==='ready').length===0;}
+ function updateSummary(){const e=document.getElementById('photoUploadSummary');if(e){const saved=readyFiles().length+queue.filter(f=>f.state==='ready'&&!manifest.files.some(x=>x.id===f.id&&x.status==='ready')).length;const added=readyFiles().filter(f=>!f.batch_id).length+queue.filter(f=>f.state==='ready'&&!manifest.files.some(x=>x.id===f.id&&x.status==='ready')).length;e.textContent=(finishing?'Проверяем и сохраняем фотографии. Не закрывайте сайт. · ':'')+(manifest.archives?.length?'В новый архив: '+added+' фото · всего в ссылке '+saved:'Сохранено '+saved+' фото')+(working?' · загружается '+active:'')+(queue.some(f=>f.state==='error')?' · есть незагруженные файлы':'');}const finish=document.getElementById('photoFinish');if(finish)finish.disabled=finishing||working||PhotoLinks.cropsPending||queue.some(f=>f.state==='error')||manifest.files.some(f=>f.status==='pending'&&!queue.some(q=>q.id===f.id&&q.state==='ready'))||readyFiles().length+queue.filter(f=>f.state==='ready').length===0;}
  async function upload(f){
   f.state='uploading';f.progress=0;drawFile(f);
   for(let attempt=0;attempt<3;attempt++)try{
