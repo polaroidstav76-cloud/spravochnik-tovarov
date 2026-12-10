@@ -87,6 +87,7 @@ const message = (text, error = false) => {
   $('message').textContent = text;
   $('message').classList.toggle('error', error);
 };
+window.cloudshopPrintUploadStatus = text => message(text);
 
 async function api(path, options) {
   if (window.parent !== window && typeof window.parent.cloudshopPrintRequest === 'function') {
@@ -447,7 +448,8 @@ $('form').onsubmit = async event => {
     let completed=0;
     for(const packet of packets){
       const current=packet.draft;
-      const order=await api('',post(current));resumed=current;
+      resumed=current;
+      const order=await api('',post(current));
       if(order.state==='uploading'){
         for(const [index,file] of packet.files.entries()){
           message('Загружается '+file.name);

@@ -5,6 +5,45 @@
   const chunkSize = 4 * 1024 ** 2;
   const bucket = () => db.storage.from('print-reorders');
 
+  function transientUploadError(error) {
+    const status = Number(error?.statusCode ?? error?.status ?? error?.context?.status);
+    if (Number.isFinite(status) && status) return [408, 425, 429].includes(status) || status >= 500;
+    return error instanceof TypeError || /failed to fetch|network|load failed|timeout|timed out|connection|abort/i.test(String(error?.message || error));
+  }
+
+  const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+  function uploadStatus(text) {
+    try { frame.contentWindow?.cloudshopPrintUploadStatus?.(text); } catch { /* The parent keeps uploading even if the form has been closed. */ }
+  }
+
+  async function uploadChunk(name, blob) {
+    const delays = [800, 1600, 3200, 5000];
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        const uploaded = await bucket().upload(name, blob, {contentType:'application/octet-stream'});
+        if (uploaded.error && String(uploaded.error.statusCode) !== '409') throw uploaded.error;
+        if (uploaded.error) {
+          const previous = result(await bucket().download(name));
+          const stored = new Uint8Array(await previous.arrayBuffer());
+          const incoming = new Uint8Array(await blob.arrayBuffer());
+          if (stored.length !== incoming.length || stored.some((byte, i) => byte !== incoming[i])) {
+            throw new Error('Выбранный файл отличается от уже загруженного.');
+          }
+        }
+        uploadStatus('Загрузка продолжается.');
+        return;
+      } catch (error) {
+        if (!transientUploadError(error)) throw error;
+        if (attempt === delays.length) {
+          throw new Error('Связь с хранилищем прерывается. Уже загруженные части сохранены; нажмите «Продолжить загрузку» в очереди. ' + (error.message || ''));
+        }
+        uploadStatus('Связь прервалась. Повторяем загрузку части (' + (attempt + 2) + '/5)…');
+        await wait(delays[attempt]);
+      }
+    }
+  }
+
   function result(response) {
     if (response.error) throw new Error(response.error.message);
     return response.data;
@@ -70,16 +109,7 @@
       const index = Number(action.split('/')[1]);
       if (!Number.isSafeInteger(offset) || offset < 0 || offset % chunkSize !== 0) throw new Error('Недопустимая часть файла.');
       const name = user.id + '/' + id + '/' + index + '/' + offset;
-      const uploaded = await bucket().upload(name, options.body, {contentType:'application/octet-stream'});
-      if (uploaded.error) {
-        if (String(uploaded.error.statusCode) !== '409') throw new Error(uploaded.error.message);
-        const previous = result(await bucket().download(name));
-        const stored = new Uint8Array(await previous.arrayBuffer());
-        const incoming = new Uint8Array(await options.body.arrayBuffer());
-        if (stored.length !== incoming.length || stored.some((byte, i) => byte !== incoming[i])) {
-          throw new Error('Выбранный файл отличается от уже загруженного.');
-        }
-      }
+      await uploadChunk(name, options.body);
       return {offset:offset + options.body.size};
     }
     const body = JSON.parse(options.body);
@@ -168,7 +198,7 @@
     try {
       const allowed = result(await db.rpc('is_staff'));
       if (!allowed) throw new Error('Войдите в Клаудшоп как сотрудник.');
-      if (!frame.src) frame.src = './print-reorders.html?v=swop-dtf-20261210';
+      if (!frame.src) frame.src = './print-reorders.html?v=dtf-upload-retry-20261211';
       modal.showModal();
     } catch (error) {
       alert(error.message);
