@@ -168,7 +168,7 @@
     try {
       const allowed = result(await db.rpc('is_staff'));
       if (!allowed) throw new Error('Войдите в Клаудшоп как сотрудник.');
-      if (!frame.src) frame.src = './print-reorders.html?v=telegram-parity-20261207-uploads';
+      if (!frame.src) frame.src = './print-reorders.html?v=print-rules-20261210';
       modal.showModal();
     } catch (error) {
       alert(error.message);
