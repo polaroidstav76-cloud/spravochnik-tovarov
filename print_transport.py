@@ -31,20 +31,20 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def build_archive(target, files):
+def build_archive(target, files, folder="Перезаказы"):
     """Write reproducible ZIP bytes so an interrupted upload can be retried."""
     entries = set()
     with ZipFile(target, mode="w", compression=ZIP_STORED, allowZip64=True) as archive:
-        for branch, name, source in files:
-            branch = re.sub(r"[/\\:\x00-\x1f]", "-", str(branch)).strip(" .") or "Филиал"
-            for component in (branch, name):
+        folder = re.sub(r"[/\\:\x00-\x1f]", "-", str(folder)).strip(" .") or "Перезаказы"
+        for _branch, name, source in files:
+            for component in (folder, name):
                 if not component or component in {".", ".."} or re.search(r"[/\\:\x00-\x1f]", component):
-                    raise ValueError("Недопустимое имя файла или филиала.")
+                    raise ValueError("Недопустимое имя папки или файла.")
             stem, extension = source_name(name)
-            entry = f"{branch}/{name}"
+            entry = f"{folder}/{name}"
             number = 2
             while entry.casefold() in entries:
-                entry = f"{branch}/{stem} ({number}){extension}"
+                entry = f"{folder}/{stem} ({number}){extension}"
                 number += 1
             entries.add(entry.casefold())
             descriptor = ZipInfo(entry)

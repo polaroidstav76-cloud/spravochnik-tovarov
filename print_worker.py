@@ -123,6 +123,7 @@ def download_order(db, job, order, root):
         target = root / str(index)
         origin={'owner_id':file.get('source_owner',order['owner_id']),'id':file.get('source_order',order['id'])}
         db.download(origin, file.get('source_index',index), file["size"], target, on_chunk)
+        db.update(job, phase="validate", progress=None,speed_bps=None,eta_seconds=None)
         validate_source(order['direction'],file,target)
         downloaded.append(target)
     return downloaded
@@ -137,7 +138,7 @@ def dispatch(db, disk, claimed):
     disk_id = hashlib.sha256(f"{order['id']}:{job.get('revision', 1)}".encode()).hexdigest()[:32]
     attachments = []
     subject = "Клаудшоп · Перезаказ"
-    body = "Филиал: " + order["branch"]
+    body = ""
     link = None
     started=time.monotonic();last_progress=-10
     def upload_progress(sent,total):
@@ -202,12 +203,14 @@ def dispatch(db, disk, claimed):
                   body=body, link=link, before_data=lambda: db.before_data(job), attachments=attachments)
     except (InvalidPrintFile, DtfError) as error:
         if job.get('kind')=='validate':
-            # Rejected originals are not retained as accepted files.
+            # Persist the rejection first; storage cleanup is best-effort and must
+            # never leave an order stuck in "validating" if Storage refuses DELETE.
+            db.finish_validation(job,str(error))
             for source in sources:
                 for index,file in enumerate(source['files']):
                     for offset in range(0,file['size'],CHUNK_SIZE):
-                        db.request('/storage/v1/object/print-reorders/'+source['owner_id']+'/'+source['id']+'/'+str(index)+'/'+str(offset),'DELETE')
-            db.finish_validation(job,str(error))
+                        try:db.request('/storage/v1/object/print-reorders/'+source['owner_id']+'/'+source['id']+'/'+str(index)+'/'+str(offset),'DELETE')
+                        except Exception as cleanup_error:print(f"Rejected upload cleanup failed for {source['id']}: {type(cleanup_error).__name__}")
         else: db.update(job, state="failed", problem=str(error))
     except MailUncertain:
         db.update(job, state="uncertain", problem="Проверьте письмо перед повтором")
@@ -240,7 +243,8 @@ def prepare_standard(db, disk, job, order, subject, body):
                 if len(files)!=1: raise InvalidPrintFile('Каждый файл мастерской отправляется отдельным заказом.')
                 link=disk.original_link(disk_id,files[0][1],files[0][2])
             else:
-                build_archive(archive,files)
+                folder={'wideformat':'Широкоформатная печать','dtf':'ДТФ','workshop':'Мастерская','business':'Визитки'}.get(order['direction'],'Перезаказы')
+                build_archive(archive,files,folder=folder)
                 link = disk.archive_link(disk_id, archive)
     return link, attachments, subject, body
 
@@ -268,8 +272,7 @@ def letter_body(order,link,fallback):
     default='Здравствуйте!\nОтправляем файлы на печать. Скачать можно по ссылке:\n\n{link}\n\n{composition}\nЭто сообщение отправлено автоматически. Если есть проблемы с файлом, пожалуйста, напишите нам.'
     card='Здравствуйте! Распечатайте, пожалуйста, визитки ({sides}), количество {quantity} шт. Счёт на оплату отправьте на эту же почту. Спасибо. Это письмо отправлено автоматически. Если есть проблемы с файлом, пожалуйста, напишите нам.'
     text=order.get('letter') or (card if order['direction']=='business' else default)
-    values={'link':link or '', 'quantity':order.get('quantity') or '', 'sides':'односторонние' if order.get('sides')==1 else 'двусторонние',
-            'composition':'\n'.join('• '+f.get('branch',order['branch'])+' · '+f['name'] for f in order['files']) if order['direction']=='wideformat' else ''}
+    values={'link':link or '', 'quantity':order.get('quantity') or '', 'sides':'односторонние' if order.get('sides')==1 else 'двусторонние','composition':''}
     for key,value in values.items():text=text.replace('{'+key+'}',str(value))
     return text
 

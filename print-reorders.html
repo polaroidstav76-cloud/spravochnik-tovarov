@@ -28,7 +28,7 @@ article progress{accent-color:var(--partner)}
       <fieldset id="dispatch-days"><legend>Дни отправки</legend></fieldset>
       <label class="field">Время по Москве через запятую <input id="dispatch-hours" placeholder="12:00, 18:00"></label>
       <label><input id="dispatch-enabled" type="checkbox" style="width:auto"> Отправлять по расписанию</label>
-      <label class="field">Текст письма <textarea id="dispatch-letter" maxlength="3000" rows="7" style="font:inherit;width:100%"></textarea><small>Подстановки: {link}, {composition}, {quantity}, {sides}. Состав подставляется только для широкоформата. Недостающая ссылка добавляется автоматически.</small></label><button>Сохранить настройки</button>
+      <label class="field">Текст письма <textarea id="dispatch-letter" maxlength="3000" rows="7" style="font:inherit;width:100%"></textarea><small>Подстановки: {link}, {quantity}, {sides}. Недостающая ссылка добавляется автоматически.</small></label><button>Сохранить настройки</button>
       <p id="dispatch-message" role="status"></p>
     </form>
   </details>
@@ -119,11 +119,12 @@ function fileFields() {
     const label = element('div', (direction==='business'?(index?'Оборот: ':'Лицевая сторона: '):'')+file.name, 'copy');
     const remove=element('button','Убрать','secondary');remove.type='button';remove.onclick=()=>{selectedFiles.splice(index,1);$('files').value='';fileFields();};label.append(remove);
     if (direction === 'dtf') {
+      const copiesLabel=element('label','Количество копий');
       const input = document.createElement('input');
       Object.assign(input, {type: 'number', min: 1, max: 10000, required: true, value: resumed?.files[index]?.copies ?? 1});
-      input.setAttribute('aria-label', 'Копии для ' + file.name);
+      input.setAttribute('aria-label', 'Количество копий для ' + file.name);
       input.dataset.copies = '';
-      label.append(input);
+      copiesLabel.append(input);label.append(copiesLabel);
     }
     $('copies').append(label);
   });
@@ -252,7 +253,7 @@ function render() {
     }
     if (['waiting','working','sending'].includes(job?.state)) {
       const indicator = document.createElement('progress');
-      const phase = {download:'Получаем исходники',compose:'Собираем и проверяем макет',disk:'Загружаем на Яндекс Диск',
+      const phase = {download:'Получаем исходники',validate:'Проверяем формат, целостность и размеры файла',compose:'Собираем и проверяем макет',disk:'Загружаем на Яндекс Диск',
         publish:'Публикуем ссылку на Яндекс Диске',mail:'Передаём письмо почтовому серверу'};
       const waiting = job.state === 'waiting';
       const retry = waiting && job.attempts > 0 && Date.parse(job.next_at) > Date.now();

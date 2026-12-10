@@ -106,20 +106,44 @@
     }
   };
   const pendingUploads=new Map();
+  const pendingDelivery=new Map();
   window.cloudshopPrintTrack = function (id, filename) { pendingUploads.set(id,filename); };
   async function checkUploads(){
-    if(!pendingUploads.size)return;
+    if(!pendingUploads.size&&!pendingDelivery.size)return;
     try{
-      const rows=result(await db.from('print_reorders').select('id,state,validation_problem').in('id',[...pendingUploads.keys()]));
+      const rows=pendingUploads.size?result(await db.from('print_reorders').select('id,state,validation_problem').in('id',[...pendingUploads.keys()])):[];
       for(const row of rows){
         if(!['ready','rejected','cancelled'].includes(row.state))continue;
         const filename=pendingUploads.get(row.id);pendingUploads.delete(row.id);
         const failed=row.state!=='ready';
         window.cloudshopPrintNotice(failed?'Файл не прошёл проверку':'Файл загружен успешно',failed?(row.validation_problem||filename+': загрузка отменена.'):filename+' — файл проверен и добавлен в очередь. Повторный заказ: '+row.id.slice(0,8),failed);
+        if(!failed)pendingDelivery.set(row.id,filename);
+      }
+      if(pendingDelivery.size){
+        const jobs=result(await db.from('print_dispatch_jobs').select('order_id,state,problem,print_reorders!inner(direction)').in('order_id',[...pendingDelivery.keys()]));
+        for(const job of jobs){
+          if(!['sent','failed','uncertain'].includes(job.state))continue;
+          const filename=pendingDelivery.get(job.order_id);pendingDelivery.delete(job.order_id);
+          const sent=job.state==='sent';window.cloudshopPrintNotice(sent?'Письмо отправилось партнёру':'Не удалось отправить письмо партнёру',sent?filename+' · Перезаказ №'+job.order_id.slice(0,8):job.problem||filename+' · проверьте статус отправки',!sent);
+        }
       }
     }catch{/* Continue polling; the uploader shows its own immediate result. */}
   }
   setInterval(checkUploads,5000);
+  let observedSent=null;
+  async function checkSentMail(){
+    try{
+      const rows=result(await db.from('print_dispatch_jobs').select('order_id,sent_at,print_reorders!inner(direction)').eq('state','sent').order('sent_at',{ascending:false}).limit(30));
+      const current=new Set(rows.map(row=>row.order_id));
+      if(observedSent){
+        for(const row of rows)if(!observedSent.has(row.order_id)&&row.sent_at&&Date.now()-Date.parse(row.sent_at)<10*60*1000){
+          window.cloudshopPrintNotice('Письмо отправилось партнёру','Перезаказ №'+row.order_id.slice(0,8)+' · '+row.print_reorders.direction);
+        }
+      }
+      observedSent=current;
+    }catch{/* The queue retains the authoritative delivery status. */}
+  }
+  setTimeout(checkSentMail,2500);setInterval(checkSentMail,15000);
 
   const announced=new Set();
   async function notifyProblems(){

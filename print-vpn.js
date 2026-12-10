@@ -11,7 +11,7 @@
    notice.replaceChildren();const title=document.createElement('b');title.textContent='Отправка файлов партнёрам';notice.append(title);
    for(const x of rows){
     const body=document.createElement('p'),direction=x.direction==='dtf'?'ДТФ-печать':'Широкоформатная печать',time=new Date(x.due_at).toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'});
-    body.textContent=x.kind==='vpn'?'Включите VPN для отправки в '+time+'. Не выключайте его ближайшие 30 минут.':direction+' — отправка в '+time+'. Если есть заказы, срочно загрузите файлы в Telegram-бот перезаказов.'+(x.review_required?' Проверьте все макеты и подтвердите отправку в боте.':'');notice.append(body);
+    body.textContent=x.kind==='vpn'?'Включите VPN для отправки в '+time+'. Не выключайте его ближайшие 30 минут.':direction+' — отправка в '+time+'. Если есть заказы, загрузите файлы в раздел «Перезаказы».'+(x.review_required?' Проверьте макеты и подтвердите отправку в «Перезаказах».':'');notice.append(body);
    }
    const ack=document.createElement('button');ack.className='primary';ack.textContent='Понятно';ack.onclick=()=>{for(const x of rows)localStorage.setItem('vpn:'+a.user_id+':'+x.id,'1');notice.hidden=true;};notice.append(ack);notice.hidden=false;
   }catch{}finally{busy=false;}

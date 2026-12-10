@@ -66,7 +66,7 @@ class Acceptance(unittest.TestCase):
   second={**first,'id':'b'*32,'owner_id':'other','branch':'Тухачевского 26/10','files':[{'name':'two.tif','size':8,'copies':1}]}
   p['order']['sources']=[first,second]
   with patch.object(worker,'send_link') as send:worker.dispatch(db,disk,p)
-  send.assert_called_once();self.assertIn('one.tif',send.call_args.kwargs['body']);self.assertIn('two.tif',send.call_args.kwargs['body']);self.assertEqual(disk.archives,1)
+  send.assert_called_once();self.assertNotIn('one.tif',send.call_args.kwargs['body']);self.assertNotIn('two.tif',send.call_args.kwargs['body']);self.assertNotIn('Тухачевского',send.call_args.kwargs['body']);self.assertEqual(disk.archives,1)
  def test_replacement_is_sent_without_layout_or_second_review(self):
   db,disk,p=self.packet('dtf',b'\x89PNG\r\n\x1a\n');p['order']['files'][0].update(name='fixed.png',finished_canvas=True,replacement_for='a'*32)
   def preview(source,target):target.write_bytes(b'preview')
@@ -78,12 +78,12 @@ class Acceptance(unittest.TestCase):
   from print_transport import build_archive
   with tempfile.TemporaryDirectory() as work:
    root=Path(work);source=root/'source';source.write_bytes(b'original')
-   build_archive(root/'out.zip',[('Тухачевского 26/4','original.tif',source)])
+   build_archive(root/'out.zip',[('Тухачевского 26/4','original.tif',source)],folder='Широкоформатная печать')
    with ZipFile(root/'out.zip') as archive:
-    self.assertEqual(archive.namelist(),['Тухачевского 26-4/original.tif']);self.assertEqual(archive.read(archive.namelist()[0]),b'original')
+    self.assertEqual(archive.namelist(),['Широкоформатная печать/original.tif']);self.assertEqual(archive.read(archive.namelist()[0]),b'original')
  def test_only_wideformat_composition_is_in_partner_letter(self):
   order={'direction':'dtf','branch':'Branch','files':[{'name':'private.png'}]}
   self.assertNotIn('private.png',worker.letter_body(order,'https://example.invalid',''))
-  order['direction']='wideformat';self.assertIn('private.png',worker.letter_body(order,'https://example.invalid',''))
+  order['direction']='wideformat';self.assertNotIn('private.png',worker.letter_body(order,'https://example.invalid',''))
 
 if __name__=='__main__':unittest.main()
