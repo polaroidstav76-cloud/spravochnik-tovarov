@@ -241,7 +241,7 @@ function render() {
         card.append(action('Вернуть текущий макет',async()=>{await api('/'+order.id+'/resume',post({revision:job.revision}));await refresh();}));
       }
       if(job.artifact?.photoshop_error)card.append(element('p','Photoshop-макет: '+job.artifact.photoshop_error,'order-error'));
-      for(const [kind,label] of [['png','Скачать PNG 300 dpi'],['photoshop','Скачать PSD/PSB со слоями']]) if(job.artifact?.[kind]) card.append(action(label,async()=>downloadArtifact(job.batch_root||order.id,kind,job.artifact[kind])));
+      if(job.state==='editing')for(const [kind,label] of [['png','Скачать PNG 300 dpi'],['photoshop','Скачать PSD/PSB со слоями']]) if(job.artifact?.[kind]) card.append(action(label,async()=>downloadArtifact(job.batch_root||order.id,kind,job.artifact[kind])));
 
     }
     if(administrator && job?.state==='failed') card.append(action('Повторить отправку — новый цикл',async()=>{await api('/'+order.id+'/retry',post({}));await refresh();}));
@@ -253,7 +253,7 @@ function render() {
     }
     if (['waiting','working','sending'].includes(job?.state)) {
       const indicator = document.createElement('progress');
-      const phase = {download:'Получаем исходники',validate:'Проверяем формат, целостность и размеры файла',compose:'Собираем и проверяем макет',disk:'Загружаем на Яндекс Диск',
+      const phase = {download:'Получаем исходники',validate:'Проверяем формат, целостность и размеры файла',compose:'Собираем и проверяем макет',convert:'Преобразуем цвета в CMYK · U.S. Web Coated (SWOP) v2',disk:'Загружаем на Яндекс Диск',
         publish:'Публикуем ссылку на Яндекс Диске',mail:'Передаём письмо почтовому серверу'};
       const waiting = job.state === 'waiting';
       const retry = waiting && job.attempts > 0 && Date.parse(job.next_at) > Date.now();

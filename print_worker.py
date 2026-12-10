@@ -16,7 +16,7 @@ from urllib.error import HTTPError
 from PIL import Image
 
 from print_transport import MailUncertain, YandexDisk, build_archive, send_link
-from print_dtf import DtfError, compose_dtf, preview_finished_canvas
+from print_dtf import DtfError, compose_dtf, preview_finished_canvas, convert_dtf_canvas_to_swop
 
 
 CHUNK_SIZE = 4 * 1024**2
@@ -141,7 +141,7 @@ def dispatch(db, disk, claimed):
                       for source in sources for index, file in enumerate(source['files'])]
     disk_id = hashlib.sha256(f"{order['id']}:{job.get('revision', 1)}".encode()).hexdigest()[:32]
     attachments = []
-    subject = "Клаудшоп · Перезаказ"
+    subject = ""
     body = ""
     link = None
     started=time.monotonic();last_progress=-10
@@ -160,8 +160,8 @@ def dispatch(db, disk, claimed):
             db.finish_validation(job)
             return
         cached=job.get('artifact') or {}
-        if cached.get('mail_ready') and order.get('direction')!='business':
-            link=cached['link'];subject=cached['subject'];body=cached['body']
+        if cached.get('mail_ready') and order.get('direction') not in ('business','dtf'):
+            link=cached['link'];body=cached['body'];subject=""
         elif order.get("direction") == "dtf":
             if not job.get("dtf_approved"):
                 with tempfile.TemporaryDirectory() as work:
@@ -178,13 +178,17 @@ def dispatch(db, disk, claimed):
                         preview_finished_canvas(canvas, preview)
                     else:
                         layered=compose_dtf(files, canvas, preview)
+                    swop_canvas=root/'DTF-SWOP.tif'
+                    db.update(job,phase='convert',progress=None)
+                    convert_dtf_canvas_to_swop(canvas,swop_canvas)
                     artifacts={'png':db.artifact(job,'canvas.png',canvas)}
+                    artifacts['print_file']=db.artifact(job,'canvas-swop.tif',swop_canvas)
                     if not any(file.get('finished_canvas') for file in order['files']) and layered is not None:
                         artifacts['photoshop']=db.artifact(job,'canvas'+layered.suffix,layered)
                     photoshop_error=canvas.with_suffix('.photoshop-error.txt')
                     if photoshop_error.exists():artifacts['photoshop_error']=photoshop_error.read_text(encoding='utf-8')
                     db.update(job, phase="disk", progress=None)
-                    disk.save_dtf(disk_id, canvas)
+                    disk.save_dtf(disk_id, swop_canvas)
                     finished=any(file.get('replacement_for') for file in order['files'])
                     if finished:
                         db.update(job,dtf_approved=True,artifact=artifacts,problem=None)
@@ -195,7 +199,7 @@ def dispatch(db, disk, claimed):
                 if not job.get('dtf_approved'): return
             db.update(job, phase="publish", progress=None)
             link = disk.publish_dtf(disk_id)
-            subject = "Клаудшоп · ДТФ-печать"
+            subject = ""
         else:
             link, attachments, subject, body = prepare_standard(db, disk, job, order, subject, body)
         body=letter_body(order,link,body)
@@ -237,7 +241,7 @@ def prepare_standard(db, disk, job, order, subject, body):
         db.update(job, phase="compose", progress=None)
         if order.get("direction") == "business":
             attachments = business_attachments(files)
-            subject = "Клаудшоп · Визитки Мастерфото"
+            subject = ""
             body += f"\nТираж: {order['quantity']} шт.\nСторон: {order['sides']}"
         else:
             archive = root / "order.zip"

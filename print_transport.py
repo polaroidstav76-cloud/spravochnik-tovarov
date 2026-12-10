@@ -163,7 +163,7 @@ class YandexDisk:
     def dtf_path(self, dispatch_id):
         if not re.fullmatch(r"[a-f0-9]{32}", dispatch_id):
             raise ValueError("Недопустимый номер отправки.")
-        return f"disk:/{self.folder}/{dispatch_id}-DTF.png"
+        return f"disk:/{self.folder}/{dispatch_id}-DTF.tif"
 
     def save_dtf(self, dispatch_id, canvas):
         path = self.dtf_path(dispatch_id)
@@ -174,7 +174,7 @@ class YandexDisk:
         remote = self.resource(path)
         if not remote:
             href = self.request("GET", "/upload", path=path, overwrite="false")["href"]
-            self.upload(href, canvas, size, "image/png")
+            self.upload(href, canvas, size, "image/tiff")
             remote = self.resource(path)
         if not remote or remote.get("size") != size or remote.get("sha256") != digest:
             raise RuntimeError("Яндекс Диск не подтвердил целостность ДТФ-холста.")
@@ -203,7 +203,8 @@ def send_link(*, sender, password, recipient, dispatch_id, subject, body, link, 
     message = EmailMessage(policy=SMTP)
     message["From"] = sender
     message["To"] = recipient
-    message["Subject"] = subject
+    if subject:
+        message["Subject"] = subject
     message["Date"] = formatdate(usegmt=True)
     message["Message-ID"] = f"<cloudshop-{dispatch_id}@{sender.rsplit('@', 1)[1]}>"
     if link:

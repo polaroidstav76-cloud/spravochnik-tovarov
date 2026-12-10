@@ -24,5 +24,13 @@ jobs:
       YANDEX_SMTP_PASSWORD: ${{ secrets.YANDEX_SMTP_PASSWORD }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - run: python3 -m pip install --disable-pip-version-check 'Pillow==12.3.0'
+      - name: Fetch Adobe U.S. Web Coated SWOP v2 profile
+        run: |
+          archive="$RUNNER_TEMP/adobe-icc.zip"
+          curl --fail --location --retry 3 'https://download.adobe.com/pub/adobe/iccprofiles/win/AdobeICCProfilesCS4Win_end-user.zip' --output "$archive"
+          echo '92043b7c3ca5a25a0f6975d0cdc57db60a67dcb9ebdfb15b16267311beb58f94  '"$archive" | sha256sum --check
+          unzip -p "$archive" 'Adobe ICC Profiles (end-user)/CMYK/USWebCoatedSWOP.icc' > "$RUNNER_TEMP/USWebCoatedSWOP.icc"
+          test -s "$RUNNER_TEMP/USWebCoatedSWOP.icc"
+          echo "USWEBCOATEDSWOP_ICC=$RUNNER_TEMP/USWebCoatedSWOP.icc" >> "$GITHUB_ENV"
+      - run: python3 -m pip install --disable-pip-version-check 'Pillow==12.3.0' 'tifffile==2026.11.26'
       - run: python3 print_worker.py

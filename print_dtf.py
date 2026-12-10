@@ -1,8 +1,12 @@
 """Compose a 300 DPI DTF roll without cropping or mirroring the artwork."""
 
 from dataclasses import dataclass
+import io
+import os
+import tempfile
+from pathlib import Path
 
-from PIL import Image
+from PIL import Image,ImageCms
 
 
 DPI = 300
@@ -15,6 +19,44 @@ MAX_CANVAS_PIXELS = 240_000_000
 
 class DtfError(ValueError):
     pass
+
+
+def convert_dtf_canvas_to_swop(source,target,profile_path=None):
+    """Convert the finished transparent DTF sheet to CMYK SWOP TIFF, band by band."""
+    try:
+        import numpy as np
+        import tifffile
+        profile_path=Path(profile_path or os.environ['USWEBCOATEDSWOP_ICC'])
+        icc=profile_path.read_bytes()
+        destination=ImageCms.ImageCmsProfile(io.BytesIO(icc))
+        if destination.profile.profile_description not in ('U.S. Web Coated (SWOP) v2','US Web Coated (SWOP) v2'):
+            raise DtfError('Установлен неверный цветовой профиль ДТФ. Нужен U.S. Web Coated (SWOP) v2.')
+        source=Path(source);target=Path(target)
+        with Image.open(source) as image:
+            if image.format!='PNG' or image.width*image.height>MAX_CANVAS_PIXELS:
+                raise DtfError('Для конвертации ДТФ нужен PNG-холст допустимого размера.')
+            image.load()
+            embedded=image.info.get('icc_profile')
+            input_profile=ImageCms.ImageCmsProfile(io.BytesIO(embedded)) if embedded else ImageCms.createProfile('sRGB')
+            dpi=image.info.get('dpi',(DPI,DPI))
+            with tempfile.TemporaryDirectory(dir=target.parent,prefix='swop-') as work:
+                raw=Path(work)/'cmyka.raw'
+                pixels=np.memmap(raw,dtype=np.uint8,mode='w+',shape=(image.height,image.width,5))
+                for top in range(0,image.height,32):
+                    bottom=min(top+32,image.height)
+                    rgba=image.crop((0,top,image.width,bottom)).convert('RGBA')
+                    rgb=rgba.convert('RGB')
+                    cmyk=ImageCms.profileToProfile(rgb,input_profile,destination,outputMode='CMYK',renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC,flags=ImageCms.Flags.BLACKPOINTCOMPENSATION)
+                    pixels[top:bottom,:,:4]=np.asarray(cmyk,dtype=np.uint8)
+                    pixels[top:bottom,:,4]=np.asarray(rgba.getchannel('A'),dtype=np.uint8)
+                    cmyk.close();rgb.close();rgba.close()
+                pixels.flush()
+                tifffile.imwrite(target,pixels,photometric='separated',planarconfig='contig',extrasamples='unassalpha',iccprofile=icc,resolution=(dpi[0],dpi[1]),resolutionunit='INCH',rowsperstrip=32,compression='deflate',metadata=None)
+                del pixels
+    except DtfError:
+        raise
+    except Exception as error:
+        raise DtfError('Не удалось преобразовать ДТФ-холст в U.S. Web Coated (SWOP) v2. Проверьте профиль цвета и повторите сборку.') from error
 
 
 def preview_finished_canvas(source, preview):

@@ -56,14 +56,33 @@ class Acceptance(unittest.TestCase):
   db,disk,p=self.packet('business',data);p['order'].update(sides=2,quantity=310);p['order']['files'][0]['name']='card.jpg'
   p['order']['files']*=2
   with patch.object(worker,'send_link') as send:worker.dispatch(db,disk,p)
-  self.assertEqual(len(send.call_args.kwargs['attachments']),2);self.assertIsNone(send.call_args.kwargs['link']);self.assertIn('310',send.call_args.kwargs['body']);self.assertEqual(disk.archives,0)
+  self.assertEqual(len(send.call_args.kwargs['attachments']),2);self.assertIsNone(send.call_args.kwargs['link']);self.assertEqual(send.call_args.kwargs['subject'],'');self.assertIn('310',send.call_args.kwargs['body']);self.assertEqual(disk.archives,0)
+ def test_wideformat_allows_only_tiff_at_approved_resolutions(self):
+  import io
+  with tempfile.TemporaryDirectory() as work:
+   path=Path(work)/'art.tif'
+   for dpi in (40,150,200,300):
+    Image.new('RGB',(4,4),'black').save(path,format='TIFF',dpi=(dpi,dpi))
+    worker.validate_source('wideformat',{'name':'art.tif'},path)
+   Image.new('RGB',(4,4),'black').save(path,format='TIFF',dpi=(72,72))
+   with self.assertRaisesRegex(worker.InvalidPrintFile,'40, 150, 200 или 300'):
+    worker.validate_source('wideformat',{'name':'art.tif'},path)
+   with self.assertRaisesRegex(worker.InvalidPrintFile,'TIF или TIFF'):
+    worker.validate_source('wideformat',{'name':'art.png'},path)
+ def test_dtf_rejects_non_png_and_workshop_accepts_any_format(self):
+  with tempfile.TemporaryDirectory() as work:
+   path=Path(work)/'art.tif';Image.new('RGB',(2,2)).save(path,format='TIFF',dpi=(300,300))
+   with self.assertRaisesRegex(worker.DtfError,'PNG'):
+    worker.validate_source('dtf',{'name':'art.tif'},path)
+   worker.validate_source('workshop',{'name':'art.anything'},path)
  def test_dtf_duplicate_names_preserve_both_files_and_enter_timed_review(self):
   import io
   b=io.BytesIO();Image.new('RGBA',(100,150),(255,0,0,100)).save(b,format='PNG',dpi=(300,300));data=b.getvalue()
   db,disk,p=self.packet('dtf',data);p['order']['files']=[{'name':'same.png','size':len(data),'copies':2},{'name':'same.png','size':len(data),'copies':1}]
   def compose(files,canvas,preview,*args):
    self.assertEqual([f[2] for f in files],[2,1]);canvas.write_bytes(b'canvas');preview.write_bytes(b'preview');psd=canvas.with_suffix('.psd');psd.write_bytes(b'8BPS');return psd
-  with patch.object(worker,'compose_dtf',side_effect=compose),patch.object(worker,'send_link') as send:worker.dispatch(db,disk,p);send.assert_not_called()
+  def convert(source,target):target.write_bytes(b'CMYK TIFF')
+  with patch.object(worker,'compose_dtf',side_effect=compose),patch.object(worker,'convert_dtf_canvas_to_swop',side_effect=convert),patch.object(worker,'send_link') as send:worker.dispatch(db,disk,p);send.assert_not_called()
   self.assertEqual(p['job']['state'],'review');self.assertIn('review_until',p['job']);self.assertIn('photoshop',p['job']['artifact'])
  def test_shared_wideformat_sources_produce_one_email(self):
   import io
@@ -73,11 +92,12 @@ class Acceptance(unittest.TestCase):
   second={**first,'id':'b'*32,'owner_id':'other','branch':'Тухачевского 26/10','files':[{'name':'two.tif','size':len(data),'copies':1}]}
   p['order']['sources']=[first,second]
   with patch.object(worker,'send_link') as send:worker.dispatch(db,disk,p)
-  send.assert_called_once();self.assertNotIn('one.tif',send.call_args.kwargs['body']);self.assertNotIn('two.tif',send.call_args.kwargs['body']);self.assertNotIn('Тухачевского',send.call_args.kwargs['body']);self.assertEqual(disk.archives,1)
+  send.assert_called_once();self.assertEqual(send.call_args.kwargs['subject'],'');self.assertNotIn('one.tif',send.call_args.kwargs['body']);self.assertNotIn('two.tif',send.call_args.kwargs['body']);self.assertNotIn('Тухачевского',send.call_args.kwargs['body']);self.assertEqual(disk.archives,1)
  def test_replacement_is_sent_without_layout_or_second_review(self):
   db,disk,p=self.packet('dtf',b'\x89PNG\r\n\x1a\n');p['order']['files'][0].update(name='fixed.png',finished_canvas=True,replacement_for='a'*32)
   def preview(source,target):target.write_bytes(b'preview')
-  with patch.object(worker,'preview_finished_canvas',side_effect=preview),patch.object(worker,'compose_dtf',side_effect=AssertionError('Replacement must not be arranged again')),patch.object(worker,'send_link') as send:
+  def convert(source,target):target.write_bytes(b'CMYK TIFF')
+  with patch.object(worker,'preview_finished_canvas',side_effect=preview),patch.object(worker,'convert_dtf_canvas_to_swop',side_effect=convert),patch.object(worker,'compose_dtf',side_effect=AssertionError('Replacement must not be arranged again')),patch.object(worker,'send_link') as send:
    worker.dispatch(db,disk,p);send.assert_called_once()
   self.assertEqual(p['job']['state'],'sent');self.assertEqual(disk.dtf,1)
  def test_real_branch_slash_becomes_safe_folder_without_changing_original_filename(self):
