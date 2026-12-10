@@ -45,6 +45,11 @@ class Acceptance(unittest.TestCase):
   db,disk,p=self.packet('wideformat',b'not a TIFF','validate')
   with patch.object(worker,'send_link') as send:worker.dispatch(db,disk,p);send.assert_not_called()
   self.assertIn('настоящий TIF',db.finished[0]);self.assertTrue(any('delete' in e for e in db.events))
+ def test_validation_rejection_survives_storage_cleanup_failure(self):
+  db,disk,p=self.packet('wideformat',b'not a TIFF','validate')
+  with patch.object(db,'request',side_effect=RuntimeError('Storage rejected DELETE')):
+   worker.dispatch(db,disk,p)
+  self.assertIn('настоящий TIF',db.finished[0]);self.assertEqual(len(db.finished),1)
  def test_card_validation_and_two_attachments_one_mail(self):
   import io
   b=io.BytesIO();Image.new('RGB',(1110,638),'white').save(b,format='JPEG',dpi=(300,300));data=b.getvalue()
