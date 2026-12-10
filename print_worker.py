@@ -7,11 +7,13 @@ import json
 import os
 import smtplib
 import tempfile
+from math import isfinite
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
+from PIL import Image
 
 from print_transport import MailUncertain, YandexDisk, build_archive, send_link
 from print_dtf import DtfError, compose_dtf, preview_finished_canvas
@@ -29,6 +31,8 @@ def business_attachments(files):
 
     attachments = []
     for _, name, source in files:
+        if not name.lower().endswith(('.jpg','.jpeg')):
+            raise InvalidPrintFile(f"{name}: Мастерфото принимает только JPG.")
         try:
             with Image.open(source) as image:
                 if image.format != "JPEG" or any(abs(a-b)>1 for a,b in zip(sorted(image.size),[638,1110])):
@@ -251,10 +255,20 @@ def prepare_standard(db, disk, job, order, subject, body):
 
 def validate_source(direction,file,path):
     with path.open('rb') as stream: head=stream.read(8)
-    if direction=='wideformat' and head[:4] not in (b'II*\x00',b'MM\x00*',b'II+\x00',b'MM\x00+'):
-        raise InvalidPrintFile(file['name']+': требуется настоящий TIF/TIFF, а не переименованный файл.')
-    if direction=='dtf' and not (head==b'\x89PNG\r\n\x1a\n' or head[:4] in (b'II*\x00',b'MM\x00*',b'II+\x00',b'MM\x00+',b'8BPS')):
-        raise DtfError(file['name']+': требуется PNG, PSD или TIF/TIFF.')
+    tiff=head[:4] in (b'II*\x00',b'MM\x00*',b'II+\x00',b'MM\x00+')
+    if direction=='wideformat':
+        if not file['name'].lower().endswith(('.tif','.tiff')) or not tiff:
+            raise InvalidPrintFile(file['name']+': широкоформатная печать принимает только настоящий TIF или TIFF.')
+        try:
+            with Image.open(path) as source:dpi=source.info.get('dpi')
+            if not dpi or len(dpi)<2 or any(not isfinite(float(v)) for v in dpi[:2]):raise ValueError
+            measured=tuple(map(float,dpi[:2]));allowed=(40,150,200,300)
+            if any(not any(abs(value-target)<=1 for target in allowed) for value in measured) or abs(measured[0]-measured[1])>1:
+                raise InvalidPrintFile(f"{file['name']}: в TIF указано {measured[0]:g} × {measured[1]:g} dpi. Для широкоформатной печати допустимо 40, 150, 200 или 300 dpi.")
+        except (OSError,ValueError,Image.DecompressionBombError):
+            raise InvalidPrintFile(f"{file['name']}: не удалось прочитать DPI в TIFF. Пересохраните TIF с разрешением 40, 150, 200 или 300 dpi.") from None
+    if direction=='dtf' and not (file['name'].lower().endswith('.png') and head==b'\x89PNG\r\n\x1a\n'):
+        raise DtfError(file['name']+': для ДТФ нужен файл PNG с корректной сигнатурой. Пересохраните макет в PNG и загрузите заново.')
     if direction=='dtf':
         if file.get('finished_canvas'):
             with tempfile.TemporaryDirectory() as work: preview_finished_canvas(path,Path(work)/'preview.png')
@@ -262,9 +276,7 @@ def validate_source(direction,file,path):
             from print_bot.dtf_render import inspect_art
             from print_bot.core import UserError
             try:
-                info=inspect_art(path,file['name'])
-                if file['name'].lower().endswith(('.tif','.tiff')) and not info['transparent']:
-                    raise DtfError(f"{file['name']}: в растровом слое TIFF нет прозрачности (alpha). Экспортируйте TIF с прозрачным фоном; сайт не будет автоматически удалять белые пиксели, чтобы сохранить белые детали макета.")
+                inspect_art(path,file['name'])
             except UserError as error: raise DtfError(str(error)) from error
     if direction=='business': business_attachments([('',file['name'],path)])
 

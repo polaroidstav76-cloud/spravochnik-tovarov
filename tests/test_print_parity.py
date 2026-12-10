@@ -53,7 +53,7 @@ class Acceptance(unittest.TestCase):
  def test_card_validation_and_two_attachments_one_mail(self):
   import io
   b=io.BytesIO();Image.new('RGB',(1110,638),'white').save(b,format='JPEG',dpi=(300,300));data=b.getvalue()
-  db,disk,p=self.packet('business',data);p['order'].update(sides=2,quantity=310)
+  db,disk,p=self.packet('business',data);p['order'].update(sides=2,quantity=310);p['order']['files'][0]['name']='card.jpg'
   p['order']['files']*=2
   with patch.object(worker,'send_link') as send:worker.dispatch(db,disk,p)
   self.assertEqual(len(send.call_args.kwargs['attachments']),2);self.assertIsNone(send.call_args.kwargs['link']);self.assertIn('310',send.call_args.kwargs['body']);self.assertEqual(disk.archives,0)
@@ -66,9 +66,11 @@ class Acceptance(unittest.TestCase):
   with patch.object(worker,'compose_dtf',side_effect=compose),patch.object(worker,'send_link') as send:worker.dispatch(db,disk,p);send.assert_not_called()
   self.assertEqual(p['job']['state'],'review');self.assertIn('review_until',p['job']);self.assertIn('photoshop',p['job']['artifact'])
  def test_shared_wideformat_sources_produce_one_email(self):
-  db,disk,p=self.packet('wideformat',b'II*\x00test')
-  first=dict(p['order']);first['files']=[{'name':'one.tif','size':8,'copies':1}]
-  second={**first,'id':'b'*32,'owner_id':'other','branch':'Тухачевского 26/10','files':[{'name':'two.tif','size':8,'copies':1}]}
+  import io
+  buffer=io.BytesIO();Image.new('RGB',(4,4),'black').save(buffer,format='TIFF',dpi=(300,300));data=buffer.getvalue()
+  db,disk,p=self.packet('wideformat',data)
+  first=dict(p['order']);first['files']=[{'name':'one.tif','size':len(data),'copies':1}]
+  second={**first,'id':'b'*32,'owner_id':'other','branch':'Тухачевского 26/10','files':[{'name':'two.tif','size':len(data),'copies':1}]}
   p['order']['sources']=[first,second]
   with patch.object(worker,'send_link') as send:worker.dispatch(db,disk,p)
   send.assert_called_once();self.assertNotIn('one.tif',send.call_args.kwargs['body']);self.assertNotIn('two.tif',send.call_args.kwargs['body']);self.assertNotIn('Тухачевского',send.call_args.kwargs['body']);self.assertEqual(disk.archives,1)

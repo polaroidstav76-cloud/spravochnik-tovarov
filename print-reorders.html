@@ -69,9 +69,9 @@ article progress{accent-color:var(--partner)}
 <script>
 const $ = id => document.getElementById(id);
 const directions = {
-  wideformat: ['Широкоформатная печать', '.tif,.tiff', 'TIF или TIFF, до 500 МБ на файл.'],
-  dtf: ['ДТФ-печать', '.png,.psd,.tif,.tiff', 'PNG, PSD, TIF или TIFF, до 500 МБ на файл.'],
-  workshop: ['Мастерская', '', 'До 500 МБ на файл.'],
+  wideformat: ['Широкоформатная печать', '.tif,.tiff', 'Только TIF/TIFF, 40, 150, 200 или 300 dpi, до 500 МБ на файл.'],
+  dtf: ['ДТФ-печать', '.png', 'Только PNG с разрешением 300 dpi, до 500 МБ на файл.'],
+  workshop: ['Мастерская', '', 'Любой формат и разрешение, до 500 МБ на файл.'],
   business: ['Мастерфото · Визитки', '.jpg,.jpeg', 'JPG, 1110 × 638 пикселей, 300 dpi, до 10 МБ на сторону.'],
 };
 let orders = [];
@@ -320,7 +320,7 @@ async function checkFiles(files,direction,sides){
     const ascii=String.fromCharCode(...head);
     const tiff=['II*\0','MM\0*','II+\0','MM\0+'].some(sig=>ascii.startsWith(sig));
     if(direction==='wideformat'&&(!/\.tiff?$/i.test(file.name)||!tiff))throw Error(file.name+': широкоформат принимает только настоящий TIF/TIFF.');
-    if(direction==='dtf'&&(!/\.(png|psd|tiff?)$/i.test(file.name)||!(tiff||ascii.startsWith('8BPS')||head.join(',')==='137,80,78,71,13,10,26,10')))throw Error(file.name+': ДТФ принимает PNG, PSD, TIF/TIFF.');
+    if(direction==='dtf'&&(!/\.png$/i.test(file.name)||head.join(',')!=='137,80,78,71,13,10,26,10'))throw Error(file.name+': для ДТФ нужен файл PNG с корректной сигнатурой.');
     if(direction==='business'&&(!/\.jpe?g$/i.test(file.name)||head[0]!==255||head[1]!==216))throw Error(file.name+': визитки принимаются только в настоящем JPG.');
   }
   if(direction==='wideformat'&&new Set(files.map(f=>f.name.toLocaleLowerCase())).size!==files.length)throw Error('В широкоформате имена файлов должны различаться.');
