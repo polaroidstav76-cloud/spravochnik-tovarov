@@ -11,6 +11,12 @@ let update;try{update=await req.json()}catch{return new Response("Invalid JSON",
 const msg=update.message;
 if(!msg?.chat?.id||typeof msg.text!=="string")return new Response("ok");
 const text=msg.text.trim();
+let registered=false;
+if(msg.chat.type==="private"&&msg.from?.id===msg.chat.id&&typeof msg.from.username==="string"&&/^\/start(@\w+)?(?:\s|$)/i.test(text)){
+ const registration=await db.rpc("telegram_register_recipient",{p_chat_id:msg.chat.id,p_username:msg.from.username});
+ if(registration.error)return new Response("Database unavailable",{status:503});
+ registered=registration.data===true;
+}
 const purchase=/^(🛒\s*)?закупка$/i.test(text)||/^\/(purchase|start)(@\w+)?(?:\s|$)/i.test(text);
 const receipt=/^(📥\s*)?приход$/i.test(text)||/^\/receipt(@\w+)?$/i.test(text);
 const fine=/^(💸\s*)?штраф$/i.test(text)||/^\/fine(@\w+)?$/i.test(text);
@@ -23,6 +29,9 @@ const response=await fetch("https://api.telegram.org/bot"+cfg.data.token+"/sendM
 const value=await response.json();if(!response.ok||!value.ok)throw new Error("Telegram send failed");
 };
 // Fine entry uses a separate durable state machine; only the owner's approved private chat can write.
+if(registered){
+ try{await send("✅ Аккаунт подключён. Сюда будут приходить сводки, уведомления и напоминания. Доступны все команды бота: закупка, приход и штрафы.");return new Response("ok")}catch{return new Response("Telegram unavailable",{status:503})}
+}
 if(msg.chat.type==="private"){
  const f=await db.rpc("telegram_payroll_fine",{p_chat_id:msg.chat.id,p_message_id:msg.message_id,p_action:fine?"start":cancel||purchase||receipt?"cancel":/^подтвердить штраф$/i.test(text)?"confirm":"input",p_text:text});
  if(f.error)return new Response("Database unavailable",{status:503});
