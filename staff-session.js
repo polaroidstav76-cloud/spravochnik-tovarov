@@ -7,11 +7,14 @@
   async function refresh(){
    const id=++revision;
    try{
-    const result=await auth.getUser();if(id!==revision)return false;
+    let result=await auth.getUser();if(id!==revision)return false;
+    if(result.error&&fatal(result.error)&&auth.refreshSession){const recovered=await auth.refreshSession();if(id!==revision)return false;if(recovered.error){if(!fatal(recovered.error)){onTransient(recovered.error);return false;}apply(null,{signedIn:false,reason:'signed-out'});return false;}result=await auth.getUser();if(id!==revision)return false;}
     if(result.error&&!fatal(result.error)){onTransient(result.error);return false;}
     const user=result.data?.user;
     if(!user){apply(null,{signedIn:false,reason:'signed-out'});return false;}
-    const row=await readAccount(user.id);if(id!==revision)return false;
+    let row=await readAccount(user.id);if(id!==revision)return false;
+    if(row.error&&[401,403].includes(Number(row.error.status))&&auth.refreshSession){const recovered=await auth.refreshSession();if(id!==revision)return false;if(recovered.error){if(fatal(recovered.error)){apply(null,{signedIn:false,reason:'signed-out'});}else onTransient(recovered.error);return false;}row=await readAccount(user.id);if(id!==revision)return false;}
+    if(row.error&&row.error.code!=='PT401'){onTransient(row.error);return false;}
     if(row.error&&!fatal(row.error)&&row.error.code!=='PT401'){onTransient(row.error);return false;}
     if(row.error||!row.data?.active){apply(null,{signedIn:true,reason:'disabled'});return false;}
     apply(row.data,{signedIn:true,reason:'ready'});return true;
