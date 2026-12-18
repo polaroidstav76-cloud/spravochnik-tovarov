@@ -1,0 +1,5 @@
+.newyear-photo-dialog{width:min(720px,92vw);border:0;border-radius:20px;padding:32px;background:var(--card,#fff);color:var(--ink,#17202a)}
+.newyear-photo-dialog::backdrop{background:rgba(0,0,0,.7)}
+.newyear-photo-dialog h2{font-size:clamp(24px,4vw,36px);line-height:1.3;margin:0 0 20px}
+.newyear-photo-dialog .actions{display:flex;flex-wrap:wrap;gap:14px;margin-top:24px}
+.newyear-photo-dialog button{font-size:20px;min-height:56px;padding:12px 24px}
