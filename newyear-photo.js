@@ -3,7 +3,8 @@
  const $=id=>document.getElementById(id);
  const day=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow'}).format(new Date());
  const excluded=name=>(/^(?:офисная|бумага\s+офисная|лист\s+офисный|ксерокс|блокнот)(?:\s|$)/iu.test(String(name||'').trim())||/\(офис\)/iu.test(String(name||'')));
- const eligible=(date,total,names)=>date>='2026-12-18'&&date<='2026-12-31'&&total>500&&names.some(n=>!excluded(n));
+ const always=name=>/(?:^|\s)фнд(?:\s|$)/iu.test(String(name||''))||/^новогодн(?:ий|ие|ые)\s+шар/iu.test(String(name||'').trim());
+ const eligible=(date,total,names)=>date>='2026-12-18'&&date<='2026-12-31'&&(names.some(always)||(total>500&&names.some(n=>!excluded(n))));
  window.NewyearPhoto={eligible,excluded};
  function choose(){return new Promise(resolve=>{
   const d=document.createElement('dialog');d.className='newyear-photo-dialog';d.setAttribute('aria-labelledby','newyearPhotoTitle');
@@ -20,7 +21,7 @@
     if(pending)return {data:null,error:{message:'Выбери результат в уведомлении.'}};
     pending=true;let answer;try{answer=await choose();}finally{pending=false;}
     if(!answer)return {data:null,error:{message:'Нужно выбрать результат.'}};
-    args={...args,p_comment:(args.p_comment||'')+'\n[[NYAI2026:'+answer+']]'};
+    args={...args,p_comment:(args.p_comment||'')+'\n[[NYAI2026:'+answer+(names.some(always)?':any':'')+']]'};
    }
   }
   return raw(fn,args,opts);
