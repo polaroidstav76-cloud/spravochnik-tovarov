@@ -1,6 +1,6 @@
 /* Byte-preserving upload helpers shared by the public page and Cloudshop. */
 (function(root){
- const endpoint='https://tmxluzvymwldtxbaiekn.supabase.co/functions/v1/photo-links';
+ const endpoint='https://foto-26.ru/api/cloudshop/functions/v1/photo-links';
  async function api(action,data={},jwt=''){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),110000);
   try{
