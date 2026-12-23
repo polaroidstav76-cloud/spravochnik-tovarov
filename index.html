@@ -2865,16 +2865,16 @@ function renderSalesWorkspaceOptions() {
   if (salesBranches.some(b=>String(b.id)===current)) $('salesBranchSelect').value=current;
 }
 function updateLeadEmployeeOptions() {
-  const primary=Number($('salesEmployeeSelect').value||0);
-  const additional=$('salesAddEmployee').checked?Number($('salesAdditionalEmployee').value||0):0;
-  const ids=[primary,additional].filter((id,i,a)=>id && a.indexOf(id)===i);
-  const people=ids.map(id=>salesPeople.find(p=>Number(p.id)===id)).filter(Boolean);
+  const ids=selectedWorkspacePeople();
+  const people=ids.map(id=>salesPeople.find(p=>Number(p.id)===id)||{id,name:(workspaceShift?.participants||[]).find(p=>Number(p.personId)===id)?.name||'Сотрудник'});
   const wrap=$('salesLeadWrap'),lead=$('salesLeadEmployee');
+  const previousLead=Number(lead.value||0);
   if(ids.length<2){wrap.style.display='none';lead.innerHTML='';return;}
   wrap.style.display='block';
   lead.innerHTML=people.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
   const existingLead=workspaceShift?.leadPersonId;
-  if(existingLead && ids.includes(Number(existingLead))) lead.value=String(existingLead);
+  if(previousLead && ids.includes(previousLead)) lead.value=String(previousLead);
+  else if(existingLead && ids.includes(Number(existingLead))) lead.value=String(existingLead);
   else { const def=people.find(p=>p.retouch_lead_default); lead.value=String(def?def.id:ids[0]); }
 }
 function refreshAdditionalEmployeeOptions() {
@@ -2924,7 +2924,7 @@ async function refreshWorkspaceBranch() {
     updateLeadEmployeeOptions();
     $('startShiftBtn').textContent=shift?'Подключиться / сохранить состав':'Начать смену';
     $('salesNoPayWrap').style.display=shift?'none':'flex'; if(shift) $('salesNoPay').checked=false;
-    $('salesWorkspaceStatus').textContent=shift?'Открытая смена №'+shift.id+'. Первый сотрудник выбран автоматически; при необходимости добавьте второго.':'Сначала выберите филиал и сотрудника.';
+    $('salesWorkspaceStatus').textContent=shift?'Открытая смена №'+shift.id+'. Участники: '+participants.map(p=>p.name).join(', ')+'.'+(participants.find(p=>p.isLead)?' Главный по ретуши: '+participants.find(p=>p.isLead).name+'.':'')+' Проверьте главного по ретуши перед сохранением.':'Сначала выберите филиал и сотрудника.';
     $('startShiftBtn').disabled=false;
   } catch(e) {
     if(request===workspaceRequest) $('salesWorkspaceStatus').textContent='Ошибка: '+e.message;
@@ -2993,7 +2993,7 @@ $('startShiftBtn').onclick=async()=>{
   if(workspaceLoading || $('startShiftBtn').disabled) return;
   const branchId=Number($('salesBranchSelect').value),ids=selectedWorkspacePeople();
   if(!isAdmin&&Number($('salesEmployeeSelect').value)!==Number(staffAccount?.person_id)){$('salesWorkspaceStatus').textContent='Войдите в свой аккаунт. Открыть смену на своё имя можно только под своим логином и паролем.';return;}
-  const leadId=ids.length>1?(!isAdmin?(workspaceShift?.leadPersonId||Number(staffAccount?.person_id)):Number($('salesLeadEmployee').value||0)):null;
+  const leadId=ids.length>1?Number($('salesLeadEmployee').value||0):null;
   if(!branchId || !ids.length) { $('salesWorkspaceStatus').textContent='Сначала выберите филиал и сотрудника.';return; }
   if(ids.length>1 && !leadId) { $('salesWorkspaceStatus').textContent='Выберите главного по ретуши.';return; }
   $('startShiftBtn').disabled=true; $('salesBranchSelect').disabled=true; $('salesWorkspaceStatus').textContent='Сохраняю состав смены…';
