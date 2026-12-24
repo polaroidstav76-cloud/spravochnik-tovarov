@@ -92,9 +92,6 @@ button{transition:transform .12s,box-shadow .12s,background .12s}button:hover{tr
 .tpl-order{display:flex;gap:6px;align-items:center;margin-top:10px;flex-wrap:wrap}.tpl-order select{width:auto;padding:6px 8px;font-size:13px}
 .tpl-item.dragging{opacity:.4}.tpl-item.drag-over{box-shadow:0 -3px 0 #2563eb}.tpl-item.drag-over-after{box-shadow:0 3px 0 #2563eb}.tpl-group-head.drag-over{background:#dbeafe}
 </style>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Onest:wght@400;500;600;700;800&display=swap">
 <style>
 /* ПОЛАРОИД 2026 — «фотолаборатория»: светлый холодный фон, графитовые чернила,
    радужная полоска мгновенной фотографии как фирменный знак, карточки-полароиды.
@@ -493,6 +490,7 @@ body.has-task-banner .modal{padding-bottom:calc(var(--task-banner-h,0px) + 10px)
 @media(max-width:820px){.sum-grid{grid-template-columns:minmax(0,1fr)}.sum-seg{flex-wrap:wrap;width:100%}.sum-seg button{flex:1 1 auto}.sum-kpis{grid-template-columns:1fr 1fr}.sum-kpi .v{font-size:18px}.pickup-panel .pp-body{width:min(300px,86vw)}}
 </style>
 <link rel="stylesheet" href="photo-links.css?v=20261209-photo-audit">
+<link rel="stylesheet" href="vendor/fonts.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -1083,7 +1081,7 @@ body.has-task-banner .modal{padding-bottom:calc(var(--task-banner-h,0px) + 10px)
 <div class="modal" id="summaryModal"><div class="dialog" style="max-width:1200px"><h2 style="margin-top:0">Сводка</h2>
 <div class="sum-controls"><div class="sum-seg" id="sumSeg" role="group" aria-label="Период"><button data-p="day">День</button><button data-p="week">Неделя</button><button data-p="month">Месяц</button><button data-p="quarter">Квартал</button><button data-p="year">Год</button><button data-p="custom">Свой период</button></div><button id="sumPrev" class="secondary" aria-label="Предыдущий период">←</button><input id="sumDate" type="date"><span id="sumCustom" class="sum-custom" hidden><span>с</span><input id="sumFrom" type="date" aria-label="Начало периода"><span>по</span><input id="sumTo" type="date" aria-label="Конец периода"></span><button id="sumNext" class="secondary" aria-label="Следующий период">→</button><select id="sumBranch"><option value="">Все филиалы</option></select><button id="sumCompare" class="secondary" aria-pressed="false">Сравнить филиалы</button><button id="sumReload" class="secondary">Обновить</button></div>
 <div id="sumBody"></div><div class="actions"><button id="closeSummary">Закрыть</button></div></div></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0"></script>
+<script src="vendor/supabase-2.119.0.js"></script>
 <script src="config.js?v=20261222-gateway"></script>
 <script src="gateway-assets.js?v=1"></script>
 <script src="formula.js"></script>
@@ -5487,7 +5485,8 @@ async function stkDrawBuy(){
   const lines=()=>pending.map(q=>`${q.urgent?'СРОЧНО! ':''}${q.name} — ${q.branch_name||stkBranchName(q.branch_id)} — код: ${stkBuyCode(q)||'—'} — ${reqQty(q)}${q.comment?` (${q.comment})`:''}`);
   if($('stkBuyCopy'))$('stkBuyCopy').onclick=async()=>{const t='Закупка\n'+lines().join('\n');try{await navigator.clipboard.writeText(t);v5Toast('Список закупки скопирован.')}catch(e){prompt('Скопируйте текст:',t)}};
   if($('stkBuyPrint'))$('stkBuyPrint').onclick=()=>{const w=window.open('','_blank','width=900,height=700');if(!w){alert('Разрешите всплывающие окна для печати.');return}
-    w.document.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Закупка</title><style>body{font-family:Arial,sans-serif;margin:20px;color:#111}li{margin:6px 0}</style></head><body><h2>Закупка расходников, ${new Date().toLocaleDateString('ru-RU')}</h2><ol>${lines().map(l=>`<li>${esc(l)}</li>`).join('')}</ol></body></html>`);
+    w.document.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Закупка</title><style>body{font-family:Arial,sans-serif;margin:20px;color:#111}li{margin:6px 0}</style><link rel="stylesheet" href="vendor/fonts.css">
+</head><body><h2>Закупка расходников, ${new Date().toLocaleDateString('ru-RU')}</h2><ol>${lines().map(l=>`<li>${esc(l)}</li>`).join('')}</ol></body></html>`);
     w.document.close();w.focus();w.print()};
 }
 function stkBuyCode(r){const m=stkMaterials(true).find(x=>Number(x.id)===Number(r.material_id));return (m?m.purchase_code:r.code)||''}
