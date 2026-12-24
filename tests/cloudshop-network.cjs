@@ -1,0 +1,15 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync(require('node:path').join(__dirname,'../cloudshop-network.js'),'utf8');
+const gateway='https://foto-26.ru/api/cloudshop',direct='https://tmxluzvymwldtxbaiekn.supabase.co';
+function fixture(fetch){const env={fetch,Request,Response,URL,AbortController,setTimeout,clearTimeout,console};vm.createContext(env);vm.runInContext(source,env);return env.CloudshopNetwork;}
+(async()=>{
+ let writes=[];
+ const a=fixture(async(url,init={})=>{url=String(url);if(url.startsWith(gateway))throw TypeError('route down');if(url.endsWith('/health'))return Response.json({ok:true});writes.push({url,init});return Response.json({ok:true});});
+ await a.fetch(gateway+'/rest/v1/rpc/sales_create_sale',{method:'POST',headers:{Authorization:'Bearer staff-session'},body:'{"order":1}'});
+ assert.equal(writes.length,1);assert.equal(writes[0].url,direct+'/rest/v1/rpc/sales_create_sale');assert.equal(writes[0].init.headers.Authorization,'Bearer staff-session');assert.equal(writes[0].init.body,'{"order":1}');
+ let posts=0;const b=fixture(async(url,init={})=>{if(String(url).endsWith('/health')){if(String(url).startsWith(direct))throw TypeError('blocked');return Response.json({ok:true});}posts++;throw TypeError('response lost');});
+ await assert.rejects(b.fetch(gateway+'/rest/v1/rpc/sales_create_sale',{method:'POST',body:'{}'}));assert.equal(posts,1,'never resend a financial write automatically');
+ let calls=[];const c=fixture(async(url,init)=>{calls.push(String(url));return new Response('file');});await c.fetch('https://upload.disk.yandex.net/file',{method:'PUT',body:'photo'});assert.deepEqual(calls,['https://upload.disk.yandex.net/file']);
+ const d=fixture(async()=>{throw TypeError('no network')});await assert.rejects(d.choose(),/Network unavailable/);
+ console.log('PASS route failover, user authorization and body preserved, no duplicate writes, external uploads unchanged, total outage handled');
+})().catch(e=>{console.error(e);process.exit(1)});

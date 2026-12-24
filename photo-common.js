@@ -4,7 +4,7 @@
  async function api(action,data={},jwt=''){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),110000);
   try{
-   const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(jwt?{Authorization:'Bearer '+jwt}:{})},body:JSON.stringify({action,data}),signal:controller.signal});
+   const r=await (root.CloudshopNetwork?.fetch||fetch)(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(jwt?{Authorization:'Bearer '+jwt}:{})},body:JSON.stringify({action,data}),signal:controller.signal});
    const b=await r.json();if(!r.ok||b.error){const e=new Error(b.error||'Не удалось выполнить запрос');e.status=r.status;throw e;}return b;
   }catch(e){if(e.name==='AbortError'||e instanceof TypeError)throw new Error('Связь прервалась. Проверьте интернет и повторите — сохранённые фото останутся.');throw e;}finally{clearTimeout(timer)}
  }
