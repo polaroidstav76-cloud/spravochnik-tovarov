@@ -13,4 +13,4 @@ for(const match of [...html.matchAll(/<(script|style) data-cloudshop-embedded="(
  source=source.replace(new RegExp('</'+tag,'gi'),'<\\/'+tag);
  html=html.replace(match[0],()=>'<'+tag+' data-cloudshop-embedded="'+name+'">\n'+source+'\n</'+tag+'>');
 }
-await writeFile(file,html);console.log('Atomic startup dependencies updated');
+await writeFile(file,html);await writeFile(path.join(root,'reopen.htm'),html);console.log('Atomic startup dependencies updated');
