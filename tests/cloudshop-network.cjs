@@ -11,5 +11,12 @@ function fixture(fetch){const env={fetch,Request,Response,URL,AbortController,se
  await assert.rejects(b.fetch(gateway+'/rest/v1/rpc/sales_create_sale',{method:'POST',body:'{}'}));assert.equal(posts,1,'never resend a financial write automatically');
  let calls=[];const c=fixture(async(url,init)=>{calls.push(String(url));return new Response('file');});await c.fetch('https://upload.disk.yandex.net/file',{method:'PUT',body:'photo'});assert.deepEqual(calls,['https://upload.disk.yandex.net/file']);
  const d=fixture(async()=>{throw TypeError('no network')});await assert.rejects(d.choose(),/Network unavailable/);
+ let quotaPosts=0;
+ const quota=fixture(async(url)=>{if(!String(url).endsWith('/health'))quotaPosts++;return Response.json({message:'Service restricted: exceed_cached_egress_quota'},{status:402});});
+ const limited=await quota.fetch(gateway+'/auth/v1/token?grant_type=password',{method:'POST',body:'{}'});
+ assert.equal(limited.status,402);assert.match((await limited.json()).message,/превышен лимит/);assert.equal(quotaPosts,1);
+ assert.match(quota.status().lastError,/Supabase/);
+ const other402=fixture(async()=>Response.json({message:'Other billing error'},{status:402}));
+ assert.equal((await (await other402.fetch(gateway+'/auth/v1/token')).json()).message,'Other billing error');
  console.log('PASS route failover, user authorization and body preserved, no duplicate writes, external uploads unchanged, total outage handled');
 })().catch(e=>{console.error(e);process.exit(1)});

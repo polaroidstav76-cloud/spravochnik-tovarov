@@ -5,10 +5,11 @@
  const key='sb_publishable_seHlOPu_cbFZOCmqG9UCzQ_9411endl';
  const nativeFetch=root.fetch.bind(root),routes=[gateway,direct],failed=new Map();
  let current=null,validUntil=0,choosing=null;
+ const quotaMessage='Доступ к базе временно ограничен: превышен лимит передачи данных Supabase. Администратору нужно проверить тариф и лимиты проекта.';
  const state={route:null,probes:{},lastError:''};
  async function probe(base){
   const c=new AbortController(),timer=setTimeout(()=>c.abort(),4500);
-  try{const r=await nativeFetch(base+'/auth/v1/health',{headers:{apikey:key},cache:'no-store',signal:c.signal});if(!r.ok)throw Error('HTTP '+r.status);state.probes[base]='ok';return base;}
+  try{const r=await nativeFetch(base+'/auth/v1/health',{headers:{apikey:key},cache:'no-store',signal:c.signal});if(!r.ok&&r.status!==402)throw Error('HTTP '+r.status);state.probes[base]=r.status===402?'HTTP 402':'ok';return base;}
   catch(e){state.probes[base]=e.name==='AbortError'?'timeout':String(e.message||e);throw e;}finally{clearTimeout(timer);}
  }
  async function choose(){
@@ -27,7 +28,17 @@
   if(external?.aborted)abort();else external?.addEventListener('abort',abort,{once:true});
   const ms=url.includes('/auth/v1/')?15000:url.includes('/storage/')||url.includes('/functions/')?120000:60000;
   const timer=setTimeout(()=>control.abort(),ms);
-  try{return await nativeFetch(typeof input==='object'&&!(input instanceof URL)?new Request(target,input):target,{...init,signal:control.signal});}
+  try{
+   const response=await nativeFetch(typeof input==='object'&&!(input instanceof URL)?new Request(target,input):target,{...init,signal:control.signal});
+   if(response.status===402){
+    const body=await response.clone().json().catch(()=>null);
+    if(/exceed_.*quota/.test(String(body?.message||''))){
+     state.lastError=quotaMessage;
+     return new Response(JSON.stringify({...body,message:quotaMessage,msg:quotaMessage,error_description:quotaMessage,error_code:'project_quota_exceeded'}),{status:402,headers:{'Content-Type':'application/json'}});
+    }
+   }
+   return response;
+  }
   catch(e){if(!external?.aborted){failed.set(base,Date.now()+30000);current=null;validUntil=0;state.lastError=e.name==='AbortError'?'Сервер не ответил вовремя. Повторите действие.':'Соединение прервалось. Повторите действие.';}throw e;}
   finally{clearTimeout(timer);external?.removeEventListener('abort',abort);}
  }
