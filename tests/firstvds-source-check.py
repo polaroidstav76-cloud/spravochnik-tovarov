@@ -28,6 +28,8 @@ class SourceCheck(unittest.TestCase):
                 self.assertIn('Example\\:Test\\\\Password', path.read_text())
             if 'psql' in args:
                 self.assertIn('PGSSLMODE=verify-full', args)
+                position = args.index('psql')
+                self.assertEqual(args[position-3:position], ['env', '-u', 'PGPASSWORD'])
                 self.assertTrue(any(x.startswith('PGSSLROOTCERT=/tmp/cloudshop-source-') and x.endswith('.crt') for x in args))
                 self.assertIn('-w', args)
                 self.assertIn(module.USER, args)

@@ -96,7 +96,9 @@ def check(directory, project, new_password=False):
             '-e', 'PGSSLMODE=verify-full',
             '-e', 'PGSSLROOTCERT=' + remote_ca,
             '-e', 'PGCONNECT_TIMEOUT=15', container,
-            'psql', '-X', '-w', '-v', 'ON_ERROR_STOP=1',
+            # The destination image sets PGPASSWORD for its own database.
+            # libpq prioritizes it over PGPASSFILE; never send it to the source.
+            'env', '-u', 'PGPASSWORD', 'psql', '-X', '-w', '-v', 'ON_ERROR_STOP=1',
             '-h', HOST, '-p', '5432', '-U', USER, '-d', 'postgres', '-At',
             '-c', "SELECT 'SOURCE_OK|' || current_database() || '|' || count(*) FROM public.products;",
         ])
