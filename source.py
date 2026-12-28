@@ -8,9 +8,13 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import textwrap
+import urllib.request
 
 HOST = 'aws-1-eu-west-1.pooler.supabase.com'
 USER = 'postgres.tmxluzvymwldtxbaiekn'
+# Official root CA URL from Supabase's verified-SSL connection documentation.
+CA_URL = 'https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt'
 
 
 def command(args):
@@ -19,6 +23,33 @@ def command(args):
 
 def escape(value):
     return value.replace('\\', '\\\\').replace(':', '\\:')
+
+
+def ensure_ca(directory):
+    destination = directory / 'supabase-root.crt'
+    if not destination.exists():
+        # urllib uses the OS trust store to verify the HTTPS download.
+        with urllib.request.urlopen(CA_URL, timeout=20) as response:
+            if response.geturl() != CA_URL:
+                raise RuntimeError('Unexpected certificate download redirect.')
+            data = response.read(65537)
+        if len(data) > 65536 or b'-----BEGIN CERTIFICATE-----' not in data:
+            raise RuntimeError('Invalid certificate download. No connection attempted.')
+        fd, name = tempfile.mkstemp(prefix='.ca-', dir=directory)
+        temporary = Path(name)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(data)
+            valid = command(['openssl', 'x509', '-in', str(temporary), '-noout', '-checkend', '0'])
+            details = command(['openssl', 'x509', '-in', str(temporary), '-noout', '-text'])
+            if valid.returncode or details.returncode or 'CA:TRUE' not in details.stdout:
+                raise RuntimeError('Downloaded certificate is not a valid, unexpired root CA.')
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+    if destination.is_symlink() or destination.stat().st_uid != os.geteuid():
+        raise RuntimeError('Root certificate file is unsafe.')
+    return destination
 
 
 def check(directory, project, new_password=False):
@@ -32,10 +63,15 @@ def check(directory, project, new_password=False):
     container = result.stdout.strip()
     if result.returncode or not container or '\n' in container:
         raise RuntimeError('Destination database container not found. No credentials changed.')
+    root_ca = ensure_ca(directory)
     password = None
     pending = None
     remote = '/tmp/cloudshop-source-' + secrets.token_hex(12) + '.pgpass'
+    remote_ca = remote + '.crt'
     try:
+        result = command(['docker', 'cp', str(root_ca), container + ':' + remote_ca])
+        if result.returncode:
+            raise RuntimeError('Cannot copy the official root certificate into the local container.')
         if saved.exists() and not new_password:
             if saved.is_symlink() or saved.stat().st_uid != os.geteuid():
                 raise RuntimeError('Saved credential file is unsafe.')
@@ -58,7 +94,7 @@ def check(directory, project, new_password=False):
             'docker', 'exec', '--user', 'root',
             '-e', 'PGPASSFILE=' + remote,
             '-e', 'PGSSLMODE=verify-full',
-            '-e', 'PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt',
+            '-e', 'PGSSLROOTCERT=' + remote_ca,
             '-e', 'PGCONNECT_TIMEOUT=15', container,
             'psql', '-X', '-w', '-v', 'ON_ERROR_STOP=1',
             '-h', HOST, '-p', '5432', '-U', USER, '-d', 'postgres', '-At',
@@ -76,7 +112,7 @@ def check(directory, project, new_password=False):
         print('Password saved only in the protected migration directory. No data imported or changed.')
     finally:
         # Always remove only the temporary credential file created by this check.
-        command(['docker', 'exec', '--user', 'root', container, 'rm', '-f', remote])
+        command(['docker', 'exec', '--user', 'root', container, 'rm', '-f', remote, remote_ca])
         if pending:
             pending.unlink(missing_ok=True)
 
@@ -90,5 +126,5 @@ if __name__ == '__main__':
     try:
         check(args.credentials_dir, args.project, args.new_password)
     except Exception as error:
-        print('STOP: ' + str(error), file=sys.stderr)
+        print(textwrap.fill('STOP: ' + str(error), width=78), file=sys.stderr)
         sys.exit(1)
