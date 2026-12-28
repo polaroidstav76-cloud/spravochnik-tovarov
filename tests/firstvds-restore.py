@@ -16,6 +16,24 @@ spec.loader.exec_module(module)
 
 
 class RestoreTests(unittest.TestCase):
+    def test_only_random_restrict_tokens_are_ignored_for_staging_refresh(self):
+        with tempfile.TemporaryDirectory() as name:
+            a,b=Path(name)/'a.sql',Path(name)/'b.sql'
+            a.write_text('-- \\restrict random-one\nCREATE TABLE example(id int);\n-- \\unrestrict random-one\n')
+            b.write_text('-- \\restrict random-two\nCREATE TABLE example(id int);\n-- \\unrestrict random-two\n')
+            self.assertEqual(module.stable_dump_hash(a),module.stable_dump_hash(b))
+            b.write_text('CREATE TABLE example(id text);\n')
+            self.assertNotEqual(module.stable_dump_hash(a),module.stable_dump_hash(b))
+
+    def test_public_switch_marker_blocks_staging_replacement(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name);(root/'cutover-started.json').write_text('{}')
+            value=module.Restore(root,root/'stack',True)
+            found=subprocess.CompletedProcess([],0,'container-id','')
+            with patch.object(module,'verify_export',return_value=(root/'export',{})),patch.object(module.source,'command',return_value=found),patch.object(value,'query',return_value={'tables':71,'users':13,'objects':160,'secrets':6}):
+                with self.assertRaisesRegex(RuntimeError,'potentially live data'):
+                    value.run()
+
     def test_copy_schema_mismatch_stops_before_writing(self):
         with tempfile.TemporaryDirectory() as name:
             data=Path(name)/'data.sql'

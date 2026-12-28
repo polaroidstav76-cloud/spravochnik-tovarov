@@ -40,6 +40,13 @@ def literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def stable_dump_hash(path):
+    # PostgreSQL randomizes psql restrict tokens. Those commented client guards are
+    # not schema or role changes; all actual SQL remains in the comparison.
+    lines=path.read_bytes().splitlines(keepends=True)
+    return hashlib.sha256(b''.join(line for line in lines if not re.match(rb'^-- \\(?:un)?restrict ',line))).hexdigest()
+
+
 def verify_export(root):
     folder = Path((root / 'latest-export.txt').read_text().strip())
     if folder.is_symlink() or folder.resolve().parent != root.resolve():
@@ -143,8 +150,9 @@ END $verify$;""")
 
 
 class Restore:
-    def __init__(self, root, project):
+    def __init__(self, root, project, refresh_staging=False):
         self.root, self.project = root, project
+        self.refresh_staging=refresh_staging
         self.container = ''
         self.remote = '/tmp/cloudshop-restore-' + secrets.token_hex(12) + '.sql'
         self.folder = None
@@ -170,7 +178,25 @@ class Restore:
         if info.returncode or not self.container or '\n' in self.container:
             raise RuntimeError('Destination container not found.')
         empty = self.query("SELECT json_build_object('tables',(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p') AND (n.nspname='public' OR right(n.nspname,8)='_private')),'users',(SELECT count(*) FROM auth.users),'objects',(SELECT count(*) FROM storage.objects),'secrets',(SELECT count(*) FROM vault.secrets))")
-        if any(empty.values()):
+        if self.refresh_staging:
+            if (self.root/'cutover-started.json').exists() or (self.root/'cutover-complete.json').exists():
+                raise RuntimeError('A public switch has started. Refusing to replace any potentially live data.')
+            site_env=Path('/etc/foto26.env')
+            if site_env.exists() and re.search(r'^CLOUDSHOP_BACKEND=[\"\x27]?firstvds-20261228',site_env.read_text(),re.M):
+                raise RuntimeError('Local backend may already be public. Staging refresh refused.')
+            ready=json.loads((self.root/'runtime-ready.json').read_text())
+            if ready.get('status')!='runtime_ready' or ready.get('production_switched'):
+                raise RuntimeError('Only a confirmed isolated staging restore can be refreshed.')
+            previous=Path(ready['restore'])
+            if previous.is_symlink() or previous.resolve().parent!=self.root.resolve():
+                raise RuntimeError('Unexpected previous staging restore.')
+            old=Path(json.loads((previous/'result.json').read_text())['source_export'])
+            if old.resolve().parent!=self.root.resolve():
+                raise RuntimeError('Unexpected previous source export.')
+            for name in ('roles.sql','schema.sql'):
+                if stable_dump_hash(old/name)!=stable_dump_hash(folder/name):
+                    raise RuntimeError('Source schema or roles changed. A fresh isolated restore is required.')
+        elif any(empty.values()):
             raise RuntimeError('Target is not empty. Refusing to overwrite or duplicate data.')
         columns = self.query("SELECT json_agg(r) FROM (SELECT table_schema AS schema_name,table_name,column_name FROM information_schema.columns WHERE table_schema IN ('auth','storage')) r")
         check_copy_compatibility(folder / 'data.sql', columns)
@@ -181,15 +207,22 @@ class Restore:
         supplemental, number = supplemental_sql(folder)
         self.folder = self.root / ('restore-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + secrets.token_hex(3))
         self.folder.mkdir(mode=0o700)
-        print('Checking export: OK. Empty destination and service schemas: OK.',flush=True)
-        with (self.folder / 'empty-destination.dump').open('wb') as out, (self.folder / 'backup-private.log').open('wb') as err:
+        print('Checking export: OK. Destination staging guard and service schemas: OK.',flush=True)
+        with (self.folder / 'destination-before-restore.dump').open('wb') as out, (self.folder / 'backup-private.log').open('wb') as err:
             result = subprocess.run(self.client(['pg_dump','-h','127.0.0.1','-U','postgres','-d','postgres','-Fc']),stdout=out,stderr=err,timeout=180)
         if result.returncode:
             raise RuntimeError('Cannot back up the empty target. Import not started.')
         script = self.folder / 'restore-private.sql'
         with script.open('wb') as out:
-            out.write(b'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon,authenticated,service_role;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon,authenticated,service_role;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon,authenticated,service_role;\n')
-            for name in ('roles.sql','schema.sql','data.sql'):
+            if self.refresh_staging:
+                tables=self.query("SELECT json_agg(r) FROM (SELECT n.nspname AS schema_name,c.relname AS table_name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p') AND NOT c.relispartition AND (n.nspname IN ('public','auth','storage') OR right(n.nspname,8)='_private')) r")
+                targets=[identifier(r['schema_name'])+'.'+identifier(r['table_name']) for r in tables if (r['schema_name'],r['table_name']) not in SKIP]
+                out.write(('SET session_replication_role=replica;\nTRUNCATE '+','.join(targets+['vault.secrets'])+' CASCADE;\n').encode())
+                files=('data.sql',)
+            else:
+                out.write(b'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon,authenticated,service_role;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon,authenticated,service_role;\nALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon,authenticated,service_role;\n')
+                files=('roles.sql','schema.sql','data.sql')
+            for name in files:
                 with (folder / name).open('rb') as src:
                     shutil.copyfileobj(src,out)
                 out.write(b'\n')
@@ -217,9 +250,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--credentials-dir',type=Path,default=Path('/root/cloudshop-migration'))
     parser.add_argument('--project',type=Path,default=Path('/opt/cloudshop-supabase'))
+    parser.add_argument('--refresh-staging',action='store_true')
     args = parser.parse_args()
     try:
-        Restore(args.credentials_dir,args.project).run()
+        Restore(args.credentials_dir,args.project,args.refresh_staging).run()
     except Exception as error:
         print(textwrap.fill('STOP: ' + str(error),width=78),file=sys.stderr)
         sys.exit(1)
