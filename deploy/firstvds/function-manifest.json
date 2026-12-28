@@ -1,0 +1,122 @@
+[
+  {
+    "slug": "daily-backup",
+    "version": 2,
+    "verify_jwt": false,
+    "sha256": "7f7c0596a359a354ad73b590fa9d857408829787a701367bd2625501eb242a35",
+    "files": [
+      {
+        "name": "index.ts",
+        "characters": 1969
+      }
+    ]
+  },
+  {
+    "slug": "print-bridge",
+    "version": 2,
+    "verify_jwt": false,
+    "sha256": "da37551c2c17a9db6dccdb9d365e85e37aecf5eb7a842a6a30a78d9ffaa4bf5e",
+    "files": [
+      {
+        "name": "index.ts",
+        "characters": 1673
+      }
+    ]
+  },
+  {
+    "slug": "print-dispatch-worker",
+    "version": 2,
+    "verify_jwt": false,
+    "sha256": "e82f7ee4f26ddb5fc15ecac6fb8e3d1ddcf28f7becd0b7b70833ebfa5e5d7e19",
+    "files": [
+      {
+        "name": "index.ts",
+        "characters": 2176
+      }
+    ]
+  },
+  {
+    "slug": "attendance-device",
+    "version": 2,
+    "verify_jwt": false,
+    "sha256": "e74f3ea27280bd2da15a40f9bcbae31163c2612ef2407041914182e4e8865acd",
+    "files": [
+      {
+        "name": "index.ts",
+        "characters": 1555
+      }
+    ]
+  },
+  {
+    "slug": "memories",
+    "version": 2,
+    "verify_jwt": false,
+    "sha256": "52a91a0f0a6edc91235b1b5073b7c4f4a5a4689342ad36ca7e5ef64572fe3d86",
+    "files": [
+      {
+        "name": "index.ts",
+        "characters": 8036
+      }
+    ]
+  },
+  {
+    "slug": "staff-admin",
+    "version": 2,
+    "verify_jwt": true,
+    "sha256": "de08a1778103522d63cfdaba678ceef655dbafe61c3c53f098777d075e99d6f9",
+    "files": [
+      {
+        "name": "index.ts",
+        "characters": 5144
+      }
+    ]
+  },
+  {
+    "slug": "print-runtime",
+    "version": 1,
+    "verify_jwt": false,
+    "sha256": "073a02923933213258e5a3ab972f63cc81af5a9e5b70dcecbfcd9968da70d855",
+    "files": [
+      {
+        "name": "index.ts",
+        "characters": 1614
+      }
+    ]
+  },
+  {
+    "slug": "payroll-unlock",
+    "version": 2,
+    "verify_jwt": false,
+    "sha256": "d1654a8320f3ecb869d676f06d556b9cb4fa35dbad146161556f497b36315833",
+    "files": [
+      {
+        "name": "index.ts",
+        "characters": 2457
+      }
+    ]
+  },
+  {
+    "slug": "photo-links",
+    "version": 8,
+    "verify_jwt": false,
+    "sha256": "e0db5cd31008e46c46b6641f160b647c7bf2f5e540c3dd01b0bd8e383d3eb86a",
+    "files": [
+      {
+        "name": "index.ts",
+        "characters": 18009
+      }
+    ]
+  },
+  {
+    "slug": "telegram-purchase",
+    "version": 6,
+    "verify_jwt": false,
+    "sha256": "7339cf0a75cb11c7285058f9ce6807c87a4183981e766ee71279b9124b9904dd",
+    "files": [
+      {
+        "name": "index.ts",
+        "characters": 8550
+      }
+    ]
+  }
+]
