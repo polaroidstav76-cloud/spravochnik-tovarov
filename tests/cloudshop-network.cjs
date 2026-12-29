@@ -10,7 +10,9 @@ function fixture(fetch){const env={fetch,Request,Response,URL,AbortController,se
  let posts=0;const b=fixture(async(url,init={})=>{if(String(url).endsWith('/health')){if(String(url).startsWith(direct))throw TypeError('blocked');return Response.json({ok:true});}posts++;throw TypeError('response lost');});
  await assert.rejects(b.fetch(gateway+'/rest/v1/rpc/sales_create_sale',{method:'POST',body:'{}'}));assert.equal(posts,1,'never resend a financial write automatically');
  let calls=[];const c=fixture(async(url,init)=>{calls.push(String(url));return new Response('file');});await c.fetch('https://upload.disk.yandex.net/file',{method:'PUT',body:'photo'});assert.deepEqual(calls,['https://upload.disk.yandex.net/file']);
- const d=fixture(async()=>{throw TypeError('no network')});await assert.rejects(d.choose(),/Network unavailable/);
+ const d=fixture(async()=>{throw TypeError('no network')});assert.equal(await d.choose(),gateway,'choosing the only route must not require a separate network probe');await assert.rejects(d.fetch(gateway+'/auth/v1/token',{method:'POST',body:'{}'}),/Network unavailable/);
+ let loginCalls=[];const mobile=fixture(async(url)=>{loginCalls.push(String(url));if(String(url).endsWith('/health'))throw TypeError('health unavailable');return Response.json({error_code:'invalid_credentials'},{status:400});});
+ assert.equal((await mobile.fetch(gateway+'/auth/v1/token?grant_type=password',{method:'POST',body:'{}'})).status,400);assert.deepEqual(loginCalls,[gateway+'/auth/v1/token?grant_type=password'],'send login directly even if a health endpoint is unavailable');
  let quotaPosts=0;
  const quota=fixture(async(url)=>{if(!String(url).endsWith('/health'))quotaPosts++;return Response.json({message:'Service restricted: exceed_cached_egress_quota'},{status:402});});
  const limited=await quota.fetch(gateway+'/auth/v1/token?grant_type=password',{method:'POST',body:'{}'});
